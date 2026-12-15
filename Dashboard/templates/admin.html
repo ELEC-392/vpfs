@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VPFS - Admin Panel</title>
+    <link rel="stylesheet" href="/static/admin.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>⚙️ VPFS Admin Panel</h1>
+            <nav>
+                <a href="/dashboard" class="nav-link" target="_blank" rel="noopener">📍 View Map</a>
+                <a href="/ranking" class="nav-link" target="_blank" rel="noopener">🏆 View Ranking</a>
+                <form method="POST" action="/admin/logout" style="display:inline">
+                    <button type="submit" class="nav-link" style="border:none;cursor:pointer;">🔒 Logout</button>
+                </form>
+            </nav>
+        </header>
+
+        <div class="main-content">
+            <!-- Team Configuration Section -->
+            <section class="config-section">
+                <h2>Team Configuration</h2>
+                
+                <!-- Auto-Register Toggle -->
+                <div class="auto-register-toggle">
+                    <div class="toggle-row">
+                        <div>
+                            <div class="toggle-title">Auto-register from teams.yaml</div>
+                            <div class="toggle-hint">Registers all teams from the config file automatically. Disables manual team selection.</div>
+                        </div>
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="auto-register-toggle">
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- Manual Team Configuration (disabled when auto-register is on) -->
+                <div id="manual-team-config">
+                    <!-- Number of Teams Selector -->
+                    <div class="team-count-selector">
+                        <label for="team-count">Number of Teams:</label>
+                        <div class="number-buttons">
+                            <button class="num-btn" data-count="1">1</button>
+                            <button class="num-btn" data-count="2">2</button>
+                            <button class="num-btn" data-count="3">3</button>
+                            <button class="num-btn" data-count="4">4</button>
+                            <button class="num-btn" data-count="5">5</button>
+                            <button class="num-btn" data-count="6">6</button>
+                            <button class="num-btn" data-count="7">7</button>
+                            <button class="num-btn" data-count="8">8</button>
+                            <button class="num-btn" data-count="9">9</button>
+                        </div>
+                    </div>
+
+                    <!-- Team Setup Grid -->
+                    <div id="teams-grid" class="teams-grid">
+                        <!-- Teams will be dynamically added here -->
+                    </div>
+
+                    <!-- Action Buttons -->
+                    <div class="action-buttons">
+                        <button id="save-btn" class="btn btn-primary">💾 Save Configuration</button>
+                        <button id="clear-btn" class="btn btn-secondary">🗑️ Clear All Teams</button>
+                    </div>
+                </div>
+
+                <!-- Status Message -->
+                <div id="status-message" class="status-message"></div>
+            </section>
+
+            <!-- Match Configuration Section -->
+            <section class="config-section match-config-section">
+                <h2>Match Configuration</h2>
+                <div class="match-config-card">
+                    <div class="match-fields">
+                        <div class="match-field">
+                            <label for="match-number">Match Number</label>
+                            <input type="number" id="match-number" min="1" value="1" placeholder="1">
+                        </div>
+                        <div class="match-field">
+                            <label for="match-duration">Duration (minutes)</label>
+                            <input type="number" id="match-duration" min="1" value="10" placeholder="10">
+                        </div>
+                        <div class="match-field">
+                            <label for="match-seed">Seed</label>
+                            <input type="number" id="match-seed" min="0" placeholder="(uses match #)">
+                        </div>
+                    </div>
+                    <div class="action-buttons">
+                        <button id="configure-match-btn" class="btn btn-secondary">⚙️ Configure</button>
+                        <button id="start-match-btn" class="btn btn-start">▶ Start</button>
+                        <button id="stop-match-btn" class="btn btn-stop">⏹ Stop</button>
+                        <button id="reset-match-btn" class="btn btn-secondary">↺ Reset</button>
+                    </div>
+                    <div id="match-status-message" class="status-message"></div>
+
+                    <!-- Recording Toggle -->
+                    <div class="auto-register-toggle" style="margin-top:16px;">
+                        <div class="toggle-row">
+                            <div>
+                                <div class="toggle-title">Record to database</div>
+                                <div class="toggle-hint">Save match data to the competition database. Disable for testing.</div>
+                            </div>
+                            <label class="toggle-switch">
+                                <input type="checkbox" id="recording-toggle" checked>
+                                <span class="toggle-slider"></span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <!-- Fare Lines Toggle -->
+                    <div class="auto-register-toggle" style="margin-top:16px;">
+                        <div class="toggle-row">
+                            <div>
+                                <div class="toggle-title">Show fare lines on map</div>
+                                <div class="toggle-hint">Display route lines between pickup and dropoff points.</div>
+                            </div>
+                            <label class="toggle-switch">
+                                <input type="checkbox" id="fare-lines-toggle" checked>
+                                <span class="toggle-slider"></span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <!-- Spawn Points Toggle -->
+                    <div class="auto-register-toggle" style="margin-top:16px;">
+                        <div class="toggle-row">
+                            <div>
+                                <div class="toggle-title">Show spawn points</div>
+                                <div class="toggle-hint">Visualize all spawn point positions and map dimensions.</div>
+                            </div>
+                            <label class="toggle-switch">
+                                <input type="checkbox" id="spawn-points-toggle">
+                                <span class="toggle-slider"></span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <!-- Spawn Points Visualization -->
+                    <div id="spawn-points-panel" class="spawn-points-panel" style="display:none;">
+                        <div class="spawn-points-info" id="spawn-points-info"></div>
+                        <div class="spawn-canvas-wrap">
+                            <canvas id="spawn-points-canvas"></canvas>
+                            <div class="spawn-tooltip" id="spawn-tooltip"></div>
+                        </div>
+                    </div>
+
+                    <!-- Ranking Filter Toggle -->
+                    <div class="auto-register-toggle" style="margin-top:16px;">
+                        <div class="toggle-row">
+                            <div>
+                                <div class="toggle-title">Ranking: completed fares only</div>
+                                <div class="toggle-hint">Show only teams with at least one completed fare. Disable to show all registered teams.</div>
+                            </div>
+                            <label class="toggle-switch">
+                                <input type="checkbox" id="ranking-completed-only-toggle" checked>
+                                <span class="toggle-slider"></span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div class="match-state-display">
+                        <div class="stat-item">
+                            <span>Match:</span>
+                            <span id="current-match-num">—</span>
+                        </div>
+                        <div class="stat-item">
+                            <span>Status:</span>
+                            <span id="current-match-status">—</span>
+                        </div>
+                        <div class="stat-item">
+                            <span>Time Remaining:</span>
+                            <span id="current-time-remain">—</span>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Current Teams Section -->
+            <aside class="current-teams-section">
+                <h2>Active Teams</h2>
+                <div id="active-teams-list" class="active-teams-list">
+                    <p class="empty-message">No teams configured</p>
+                </div>
+                
+                <div class="stats">
+                    <h3>System Info</h3>
+                    <div class="stat-item">
+                        <span>Mode:</span>
+                        <span id="system-mode">Loading...</span>
+                    </div>
+                    <div class="stat-item">
+                        <span>Teams Registered:</span>
+                        <span id="teams-registered">0</span>
+                    </div>
+                </div>
+            </aside>
+        </div>
+    </div>
+
+    <script src="/static/admin.js"></script>
+</body>
+</html>

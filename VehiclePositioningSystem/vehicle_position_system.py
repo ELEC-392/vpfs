@@ -1,243 +1,406 @@
 """
-Vehicle Positioning System (VPS) runtime (ArUco-based).
+Single-Camera Vehicle Positioning System (VPS) runtime (ArUco-based).
 
-- Opens a camera (Jetson via GStreamer or Windows via DirectShow).
-- Detects ArUco markers with OpenCV.
-- Estimates camera pose from known reference tags (utils.compute_camera_pos),
-  then transforms detected tags into map/world coordinates.
+- Opens one camera (V4L2 / Logitech Brio 4K).
+- Detects ArUco markers (DICT_6X6_100) in a background-drained thread so the
+  V4L2 kernel buffer never fills up regardless of main-loop frequency.
+- Estimates camera pose from known reference tags (IDs defined in ref_tags.py,
+  world positions loaded dynamically) using utils.compute_camera_pos.
+- Transforms detected mobile tags into world/map coordinates.
+- Applies temporal smoothing to reduce position jitter.
 - Sends tag pose updates to the VPFS backend via vpfs_connector.
-- Shows a live preview with marker overlays and FPS info.
+- Renders a live terminal dashboard (no X11 display required by default).
+- Optionally shows an OpenCV preview window (--display flag).
 
-Calibration:
-- Attempts to load camera intrinsics from a JSON file (--calib path or
-  camera_calibration.json next to this script). Falls back to hardcoded Brio 4K intrinsics.
+Usage::
+
+    python vehicle_position_system.py                        # headless, 5 Hz
+    python vehicle_position_system.py --display              # OpenCV window
+    python vehicle_position_system.py --hz 10               # 10 Hz update rate
+    python vehicle_position_system.py --cam 0               # camera index
+    python vehicle_position_system.py --cam-fps 5           # camera capture FPS (default 5)
+    python vehicle_position_system.py --calib calib.json    # custom intrinsics
+    python vehicle_position_system.py --vpfs                # publish to localhost
+    python vehicle_position_system.py --vpfs http://host:5000
+    python vehicle_position_system.py --auto-exposure       # use camera autoexposure
+
+Reference Markers (from ref_tags.py):
+    All tag IDs and world positions are defined in ref_tags.py and loaded
+    automatically at startup — no changes needed here when tags are added.
+    The more reference markers visible, the more stable the pose estimate.
 """
 
+import os
 import sys
-from ref_tags import ref_tags  # ensure tag registry is initialized
-import vpfs_connector
+import signal
+import time
 
 import cv2
 import numpy as np
-import time
-import os
-import json
 
-import utils
+import vpfs_connector
+from ref_tags import ref_tags  # ensure tag registry is initialised on import
 
-# Camera settings for Desktop mode (Windows/DirectShow path)
-camera_id = 0
-camera_width = 4096
-camera_height = 2160
+from utils import (
+    Defaults,
+    ArucoDetection,
+    resolve_camera_intrinsics,
+    draw_aruco_overlays,
+    compute_camera_pos,
+    compute_tag_poses,
+    setup_vps_logging,
+    dump_dmesg_usb,
+    log_v4l2_state,
+    _V4L2_CTL,
+    OBJ_POINTS,
+    detect_aruco,
+    solve_pnp_ippe,
+    CameraFrameBuffer,
+    TerminalDashboard,
+)
 
-# Fallback intrinsics (Logitech Brio 4K): fx, fy, cx, cy
-FALLBACK_INTRINSICS = (978.56, 973.73, 825.30, 467.65)
 
-def _parse_calib_path(argv: list[str]) -> str | None:
-    """Parse --calib <path> or --calib=path from argv; return None if not provided."""
-    for i, arg in enumerate(argv):
-        if arg.startswith("--calib="):
-            return arg.split("=", 1)[1]
-        if arg == "--calib" and i + 1 < len(argv):
-            return argv[i + 1]
-    return None
+# ---------------------------------------------------------------------------
+# Constants
+# ---------------------------------------------------------------------------
 
-def _load_intrinsics_from_json(path: str):
+REFERENCE_TAG_IDS = set(ref_tags.keys())  # derived from ref_tags.py — no manual update needed
+SMOOTHING_ALPHA   = 0.4   # EMA weight for the current measurement (0=frozen, 1=raw)
+
+
+# ---------------------------------------------------------------------------
+# Camera initialisation
+# ---------------------------------------------------------------------------
+
+def initialize_camera(camera_id: int, fps: int = 5, auto_exposure: bool = False) -> cv2.VideoCapture | None:
     """
-    Load intrinsics from a calibration JSON (camera_calib.py schema).
-    Returns ((fx, fy, cx, cy), dist_coeffs_array) or None on failure.
+    Open camera *camera_id* with the correct V4L2 settings for an ArUco pipeline.
+
+    Key choices:
+    - MJPEG at 4K: maximises resolution for long-range tag detection.
+    - BUFFERSIZE=1 BEFORE open(): keeps the kernel queue to one frame so the
+      background thread never accumulates stale frames.
+    - FPS cap (default 5): reduces CPU/USB load; the background thread drains at
+      camera speed anyway so the main loop runs at its own frequency.
+    - Manual focus + manual exposure: prevents hunting that blurs tags.
     """
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            calib = json.load(f)
+    device = Defaults.CAMERA_SYMLINKS[camera_id]
+    log = setup_vps_logging()
+    log.info(f"[cam{camera_id}] Initialising {device}  (fps={fps})")
 
-        K = calib.get("camera_matrix")
-        if not K or len(K) != 3 or any(len(row) != 3 for row in K):
-            print(f"Invalid camera_matrix in {path}")
-            return None
-
-        fx = float(K[0][0]); fy = float(K[1][1]); cx = float(K[0][2]); cy = float(K[1][2])
-
-        # dist_coeffs may be 5, 8, or more terms; accept any length
-        dist_list = calib.get("dist_coeffs", [])
-        if not isinstance(dist_list, list):
-            dist_list = []
-        dist = np.array(dist_list, dtype=np.float64).reshape(-1, 1) if dist_list else np.zeros((5, 1), dtype=np.float64)
-
-        print(f"Loaded intrinsics from {path}: fx={fx:.2f}, fy={fy:.2f}, cx={cx:.2f}, cy={cy:.2f}, k={dist.flatten().tolist()}")
-        return (fx, fy, cx, cy), dist
-    except FileNotFoundError:
-        print(f"Calibration file not found: {path}")
-    except Exception as e:
-        print(f"Failed to load calibration from {path}: {e}")
-    return None
-
-def _resolve_camera_intrinsics():
-    """
-    Resolve intrinsics and distortion in priority order:
-    1) --calib path from CLI
-    2) ./camera_calibration.json (next to this script)
-    3) FALLBACK_INTRINSICS + zero distortion (Brio 4K)
-    Returns ((fx, fy, cx, cy), dist_coeffs_array)
-    """
-    # CLI override
-    cli_path = _parse_calib_path(sys.argv[1:])
-    if cli_path:
-        loaded = _load_intrinsics_from_json(cli_path)
-        if loaded:
-            return loaded
-
-    # Default file next to this script
-    default_path = os.path.join(os.path.dirname(__file__), "camera_calibration.json")
-    loaded = _load_intrinsics_from_json(default_path)
-    if loaded:
-        return loaded
-
-    print("Using fallback intrinsics (Logitech Brio 4K) and zero distortion.")
-    return (FALLBACK_INTRINSICS), np.zeros((5, 1), dtype=np.float64)
-
-# Intrinsics used by the detector
-(in_fx, in_fy, in_cx, in_cy), CAM_D = _resolve_camera_intrinsics()
-camera_intrinsics = (in_fx, in_fy, in_cx, in_cy)
-# Build OpenCV camera matrix from loaded intrinsics
-CAM_K = np.array([[in_fx, 0, in_cx], [0, in_fy, in_cy], [0, 0, 1]], dtype=np.float64)
-
-# Tag physical size in meters (10 cm)
-tag_size = 10 / 100
-
-# --- ArUco setup ---
-aruco = cv2.aruco
-# Pick a dictionary that matches your printed markers
-ARUCO_DICT = aruco.getPredefinedDictionary(aruco.DICT_6X6_250)
-ARUCO_PARAMS = aruco.DetectorParameters() if hasattr(aruco, "DetectorParameters") else aruco.DetectorParameters_create()
-DETECTOR = aruco.ArucoDetector(ARUCO_DICT, ARUCO_PARAMS) if hasattr(aruco, "ArucoDetector") else None
-
-# GStreamer pipeline to work with Jetson (uses hardware decode path)
-pipeline = ' ! '.join([
-    "v4l2src device=/dev/video0",
-    "image/jpeg, fomat=MJPG, width=2560, height=1440, framerate=5/1",
-    "nvv4l2decoder mjpeg=1",
-    "nvvidconv",
-    "videoconvert",
-    "video/x-raw, format=(string)BGR",
-    "appsink drop=true sync=false"
-])
-max_fps = "5/1"
-
-# Toggle Jetson mode by including "jetson" in CLI args; otherwise use Windows desktop path
-jetson = "jetson" in sys.argv
-
-if jetson:
-    print(pipeline)
-    os.system("v4l2-ctl -d /dev/video0 -c focus_auto=0")
-    os.system("v4l2-ctl -d /dev/video0 -c focus_absolute=0")
-    os.system("v4l2-ctl -d /dev/video0 -C focus_auto")
-    os.system("v4l2-ctl -d /dev/video0 -C focus_absolute")
-    cam = cv2.VideoCapture(pipeline, cv2.CAP_GSTREAMER)
-else:
-    cam = cv2.VideoCapture(camera_id, cv2.CAP_DSHOW)
-    cam.open(camera_id + cv2.CAP_MSMF)
-    cam.set(cv2.CAP_PROP_FRAME_WIDTH, camera_width)
-    cam.set(cv2.CAP_PROP_FRAME_HEIGHT, camera_height)
-    max_fps = int(cam.get(cv2.CAP_PROP_FPS))
-    cam.set(cv2.CAP_PROP_AUTOFOCUS, 0)  # Avoid AF hunting
-
-# Log actual capture format
-frameWidth = int(cam.get(cv2.CAP_PROP_FRAME_WIDTH))
-frameHeight = int(cam.get(cv2.CAP_PROP_FRAME_HEIGHT))
-print(frameWidth, 'x', frameHeight, '@', max_fps)
-print(int(cam.get(cv2.CAP_PROP_FOURCC)).to_bytes(4, byteorder=sys.byteorder).decode())
-
-# Overlay helpers
-font = cv2.FONT_HERSHEY_PLAIN
-def draw_aruco_overlays(img, corners, ids, rvecs=None, tvecs=None):
-    if corners is not None and len(corners) > 0:
-        aruco.drawDetectedMarkers(img, corners, ids)
-        if rvecs is not None and tvecs is not None:
-            for rvec, tvec in zip(rvecs, tvecs):
-                cv2.drawFrameAxes(img, CAM_K, CAM_D, rvec, tvec, tag_size)
-    return img
-
-# Adapter to match utils.compute_camera_pos expected detection interface
-class ArucoDetection:
-    def __init__(self, tag_id: int, rvec: np.ndarray, tvec: np.ndarray, corners: np.ndarray):
-        # OpenCV gives tag->camera (object->camera) pose. Convert to camera->tag.
-        R_tc, _ = cv2.Rodrigues(rvec.reshape(3, 1))   # (3x3)
-        t_tc = tvec.reshape(3, 1)                     # (3x1)
-        R_ct = R_tc.T
-        t_ct = -R_tc.T @ t_tc
-
-        self.tag_id = int(tag_id)
-        self.pose_R = R_ct
-        self.pose_t = t_ct
-        self.corners = corners.reshape(-1, 2)
-        self.center = self.corners.mean(axis=0)
-
-# Verify camera is available
-if not cam.isOpened():
-    print("Cannot open camera")
-    sys.exit(1)
-
-lastTime = time.time()
-while True:
-    ret, frame = cam.read()
-    if not ret:
-        print("Failed to receive frame, exiting")
-        break
-
-    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-
-    # Detect ArUco markers
-    if DETECTOR is not None:
-        corners, ids, _ = DETECTOR.detectMarkers(gray)
+    # Reset controls to known defaults.
+    v4l = _V4L2_CTL
+    os.system(f"{v4l} -d {device} -c focus_automatic_continuous=0 2>/dev/null")
+    os.system(f"{v4l} -d {device} -c focus_absolute=0            2>/dev/null")
+    if auto_exposure:
+        # auto_exposure=3 → Aperture Priority (autoexposure) on UVC cameras
+        os.system(f"{v4l} -d {device} -c auto_exposure=3             2>/dev/null")
     else:
-        corners, ids, _ = aruco.detectMarkers(gray, ARUCO_DICT, parameters=ARUCO_PARAMS)
+        # auto_exposure=1 → Manual mode
+        os.system(f"{v4l} -d {device} -c auto_exposure=1             2>/dev/null")
+        os.system(f"{v4l} -d {device} -c exposure_time_absolute=200  2>/dev/null")
+    os.system(f"{v4l} -d {device} -c brightness=128              2>/dev/null")
 
-    rvecs, tvecs = None, None
-    detections = []
-    if ids is not None and len(ids) > 0:
-        # Pose estimation for each marker
-        # corners shape: (N,1,4,2). estimatePoseSingleMarkers returns (N,1,3) arrays.
-        rvecs, tvecs, _ = aruco.estimatePoseSingleMarkers(corners, tag_size, CAM_K, CAM_D)
-        # Build adapter objects to feed into utils
-        for i, tag_id in enumerate(ids.flatten()):
-            detections.append(
-                ArucoDetection(
-                    tag_id=tag_id,
-                    rvec=rvecs[i].reshape(3),
-                    tvec=tvecs[i].reshape(3),
-                    corners=corners[i]
+    # CAP_PROP_BUFFERSIZE must come BEFORE open() so the kernel REQBUFS ioctl
+    # uses it.  Setting it after open() is belt-and-suspenders only.
+    cam = cv2.VideoCapture()
+    cam.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    cam.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc('M', 'J', 'P', 'G'))
+    cam.set(cv2.CAP_PROP_FRAME_WIDTH,  Defaults.CAM_WIDTH)
+    cam.set(cv2.CAP_PROP_FRAME_HEIGHT, Defaults.CAM_HEIGHT)
+    cam.open(device, cv2.CAP_V4L2)
+    cam.set(cv2.CAP_PROP_BUFFERSIZE, 1)   # belt-and-suspenders after open
+
+    log_v4l2_state(device, label=f"cam{camera_id} after open")
+
+    # Re-apply resolution if the driver silently downgraded it.
+    actual_w = int(cam.get(cv2.CAP_PROP_FRAME_WIDTH))
+    actual_h = int(cam.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    if actual_w != Defaults.CAM_WIDTH or actual_h != Defaults.CAM_HEIGHT:
+        log.warning(f"[cam{camera_id}] Driver returned {actual_w}x{actual_h}, "
+                    f"re-requesting {Defaults.CAM_WIDTH}x{Defaults.CAM_HEIGHT}")
+        cam.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc('M', 'J', 'P', 'G'))
+        cam.set(cv2.CAP_PROP_FRAME_WIDTH,  Defaults.CAM_WIDTH)
+        cam.set(cv2.CAP_PROP_FRAME_HEIGHT, Defaults.CAM_HEIGHT)
+
+    cam.set(cv2.CAP_PROP_FPS,           fps)
+    cam.set(cv2.CAP_PROP_AUTOFOCUS,     0)
+    if auto_exposure:
+        cam.set(cv2.CAP_PROP_AUTO_EXPOSURE, 3)   # Aperture Priority (autoexposure)
+    else:
+        cam.set(cv2.CAP_PROP_AUTO_EXPOSURE, 1)   # Manual exposure mode
+        cam.set(cv2.CAP_PROP_EXPOSURE,      185)
+
+    log_v4l2_state(device, label=f"cam{camera_id} fully configured")
+
+    w          = int(cam.get(cv2.CAP_PROP_FRAME_WIDTH))
+    h          = int(cam.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    fps_actual = int(cam.get(cv2.CAP_PROP_FPS))
+    buf        = int(cam.get(cv2.CAP_PROP_BUFFERSIZE))
+    log.info(f"[cam{camera_id}] {w}x{h} @ {fps_actual} fps  "
+             f"buffer={buf}  device={device}")
+
+    if not cam.isOpened():
+        log.error(f"[cam{camera_id}] VideoCapture.isOpened() returned False")
+        return None
+
+    return cam
+
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+
+def main(argv: list[str] | None = None) -> None:
+    if argv is None:
+        argv = sys.argv[1:]
+
+    # ------------------------------------------------------------------ args
+    show_display = "--display" in argv
+
+    update_frequency_hz = 5.0
+    if "--hz" in argv:
+        idx = argv.index("--hz")
+        try:
+            update_frequency_hz = float(argv[idx + 1])
+            if not (0 < update_frequency_hz <= 60):
+                update_frequency_hz = 5.0
+        except (IndexError, ValueError):
+            pass
+
+    camera_id = 0
+    if "--cam" in argv:
+        idx = argv.index("--cam")
+        try:
+            camera_id = int(argv[idx + 1])
+        except (IndexError, ValueError):
+            pass
+
+    cam_fps = 5
+    if "--cam-fps" in argv:
+        idx = argv.index("--cam-fps")
+        try:
+            cam_fps = int(argv[idx + 1])
+            if not (1 <= cam_fps <= 30):
+                cam_fps = 5
+        except (IndexError, ValueError):
+            pass
+
+    auto_exposure: bool = "--auto-exposure" in argv
+
+    vpfs_url: str | None = None
+    if "--vpfs" in argv:
+        idx = argv.index("--vpfs")
+        vpfs_url = "http://localhost:5000"
+        if idx + 1 < len(argv) and not argv[idx + 1].startswith("--"):
+            vpfs_url = argv[idx + 1]
+
+    # ---------------------------------------------------------------- logging
+    log = setup_vps_logging()
+    log.info("=== SINGLE-CAMERA VPS STARTING ===")
+    log.info(f"  camera_id={camera_id}  hz={update_frequency_hz}  cam_fps={cam_fps}"
+             f"  display={show_display}  vpfs={vpfs_url}  auto_exposure={auto_exposure}")
+
+    dump_dmesg_usb(label="startup")
+
+    # ----------------------------------------------------------- VPFS connect
+    if vpfs_url:
+        vpfs_connector.connect_to_server(vpfs_url)
+        log.info(f"VPFS connected to {vpfs_url}")
+
+    # --------------------------------------------------------- intrinsics
+    (in_fx, in_fy, in_cx, in_cy), CAM_D = resolve_camera_intrinsics(
+        argv=argv, camera_id=camera_id)
+    CAM_K = np.array([[in_fx, 0, in_cx],
+                      [0, in_fy, in_cy],
+                      [0,    0,      1]], dtype=np.float64)
+    log.info(f"Intrinsics: fx={in_fx:.1f} fy={in_fy:.1f} "
+             f"cx={in_cx:.1f} cy={in_cy:.1f}")
+
+    # ------------------------------------------------------- ArUco detector
+    aruco        = cv2.aruco
+    ARUCO_DICT   = aruco.getPredefinedDictionary(aruco.DICT_6X6_100)
+    ARUCO_PARAMS = (aruco.DetectorParameters()
+                   if hasattr(aruco, "DetectorParameters")
+                   else aruco.DetectorParameters_create())
+    # Subpixel corner refinement — critical for accurate pose at distance
+    ARUCO_PARAMS.cornerRefinementMethod = aruco.CORNER_REFINE_SUBPIX
+    ARUCO_PARAMS.cornerRefinementWinSize = 5
+    ARUCO_PARAMS.cornerRefinementMaxIterations = 30
+    ARUCO_PARAMS.cornerRefinementMinAccuracy = 0.01
+    # Wider adaptive threshold window handles mixed/challenging lighting
+    ARUCO_PARAMS.adaptiveThreshWinSizeMin = 3
+    ARUCO_PARAMS.adaptiveThreshWinSizeMax = 53
+    ARUCO_PARAMS.adaptiveThreshWinSizeStep = 10
+    DETECTOR     = (aruco.ArucoDetector(ARUCO_DICT, ARUCO_PARAMS)
+                   if hasattr(aruco, "ArucoDetector") else None)
+
+    # --------------------------------------------------------- camera init
+    cam = initialize_camera(camera_id, fps=cam_fps)
+    if cam is None or not cam.isOpened():
+        log.error("Failed to open camera — aborting")
+        sys.exit(1)
+
+    buf = CameraFrameBuffer(cam)
+    log.info("CameraFrameBuffer started")
+
+    # --------------------------------------------------- signal handling
+    _shutdown = {"requested": False}
+
+    def _on_signal(signum, frame):  # noqa: ARG001
+        _shutdown["requested"] = True
+        log.info(f"Received signal {signum}, shutting down")
+
+    signal.signal(signal.SIGINT,  _on_signal)
+    signal.signal(signal.SIGTERM, _on_signal)
+
+    # ---------------------------------------------------- dashboard + state
+    dashboard     = TerminalDashboard()
+    start_time    = time.time()
+    update_count  = 0
+    loop_ms       = 0.0
+    actual_hz     = 0.0
+
+    smooth_positions: dict[int, np.ndarray] = {}   # tag_id -> [x, y, z, heading]
+
+    # Camera stat counters (mirrors the CameraCapture counters used in multicam)
+    frames_ok          = 0
+    frames_err         = 0
+    consecutive_errors = 0
+    last_ok_ts: float | None = None
+
+    target_period = 1.0 / update_frequency_hz
+
+    all_marker_positions: dict = {}
+    mobile_markers:       dict = {}
+    vpfs_sent              = False
+
+    # ---------------------------------------------------------- main loop
+    while not _shutdown["requested"]:
+        loop_start = time.time()
+
+        ok, frame = buf.get()
+
+        if ok and frame is not None:
+            frames_ok         += 1
+            last_ok_ts         = time.time()
+            consecutive_errors = 0
+
+            # --- detect ArUco markers ------------------------------------
+            detections, rvecs, tvecs, corners, ids = detect_aruco(
+                frame, CAM_K, CAM_D, DETECTOR, ARUCO_DICT, ARUCO_PARAMS)
+
+            # --- camera pose from reference tags -------------------------
+            camera_pos = compute_camera_pos(detections, CAM_K)
+
+            # --- mobile tag world positions (with temporal smoothing) ----
+            all_marker_positions = {}
+            mobile_markers       = {}
+            vpfs_sent            = False
+
+            if camera_pos is not None:
+                tag_poses = compute_tag_poses(detections, camera_pos)
+                all_marker_positions = tag_poses
+
+                for tid, pose in tag_poses.items():
+                    p = np.array(pose, dtype=float)
+                    if tid in smooth_positions:
+                        smooth_positions[tid] = (
+                            SMOOTHING_ALPHA * p
+                            + (1.0 - SMOOTHING_ALPHA) * smooth_positions[tid])
+                    else:
+                        smooth_positions[tid] = p.copy()
+
+                mobile_markers = {
+                    tid: tuple(smooth_positions[tid])
+                    for tid in smooth_positions
+                    if tid not in REFERENCE_TAG_IDS
+                }
+
+                if mobile_markers and vpfs_url:
+                    try:
+                        vpfs_connector.send_update(mobile_markers)
+                        vpfs_sent = True
+                    except Exception as exc:
+                        log.warning(f"vpfs_connector.send_update failed: {exc}")
+
+            # --- optional OpenCV preview window --------------------------
+            if show_display:
+                display_frame = cv2.undistort(frame, CAM_K, CAM_D)
+                display_frame = (
+                    draw_aruco_overlays(
+                        display_frame, corners, ids, CAM_K, None,
+                        Defaults.TAG_SIZE, rvecs, tvecs)
+                    if ids is not None else display_frame
                 )
-            )
+                h_px, w_px = display_frame.shape[:2]
+                cv2.putText(display_frame,
+                            f"{w_px}x{h_px}  {actual_hz:.1f} Hz",
+                            (10, h_px - 10),
+                            cv2.FONT_HERSHEY_PLAIN, 3,
+                            (255, 255, 255), 3, cv2.LINE_AA)
+                cv2.imshow("VPS - single camera",
+                           cv2.resize(display_frame,
+                                      (Defaults.CAM_WIDTH  // 4,
+                                       Defaults.CAM_HEIGHT // 4)))
+                if cv2.waitKey(1) & 0xFF == 27:   # ESC
+                    break
 
-    # Overlay for visualization
-    frame = draw_aruco_overlays(frame, corners, ids, rvecs, tvecs) if ids is not None else frame
+        else:
+            frames_err         += 1
+            consecutive_errors += 1
+            if consecutive_errors == 1:
+                log.warning(f"[cam{camera_id}] First read error  "
+                            f"ok={frames_ok} err={frames_err}  "
+                            f"cap.isOpened={cam.isOpened()}")
+            elif consecutive_errors == 3:
+                dump_dmesg_usb(label=f"cam{camera_id} error onset")
+            elif consecutive_errors % 10 == 0:
+                log.warning(f"[cam{camera_id}] {consecutive_errors} consecutive errors  "
+                            f"ok={frames_ok} err={frames_err}")
 
-    # Estimate camera pose from known reference tags (fused if multiple)
-    cameraPos = utils.compute_camera_pos(detections)
+        # --- terminal dashboard ------------------------------------------
+        update_count  += 1
+        current_time   = time.time()
+        loop_ms        = (current_time - loop_start) * 1000.0  # processing time excl. sleep
+        elapsed        = current_time - start_time
+        actual_hz      = update_count / elapsed if elapsed > 0 else 0.0
 
-    # If we have a valid camera pose, transform all detected tags to map/world coords
-    tagPoses = {}
-    if cameraPos is not None:
-        tagPoses = utils.compute_tag_poses(detections, cameraPos)
-        vpfs_connector.send_update(tagPoses)
+        cam_stats = [{
+            "name":               f"cam{camera_id}",
+            "frames_ok":          frames_ok,
+            "frames_err":         frames_err,
+            "last_ok_ts":         last_ok_ts,
+            "is_alive":           True,
+            "consecutive_errors": consecutive_errors,
+        }]
 
-    # FPS overlay
-    frameTime = time.time() - lastTime
-    fps = 1 / frameTime if frameTime > 0 else 0.0
-    lastTime = time.time()
-    cv2.putText(frame, f"{frameWidth}x{frameHeight} @ {fps:.2f} fps", (0, frameHeight - 10), font, 3, (255, 255, 255), 2, cv2.LINE_AA)
+        dashboard.render(dashboard.build(
+            update_count=update_count,
+            start_time=start_time,
+            loop_ms=loop_ms,
+            target_hz=update_frequency_hz,
+            actual_hz=actual_hz,
+            camera_stats=cam_stats,
+            title="SINGLE-CAMERA POSITIONING SYSTEM",
+            all_marker_positions=all_marker_positions,
+            mobile_markers=mobile_markers,
+            vpfs_sent=vpfs_sent,
+        ))
 
-    # Display per-tag map-frame coordinates
-    i = -100
-    for tag in tagPoses:
-        cv2.putText(frame, f"{tag}: X{tagPoses[tag][0]:.2f} Y{tagPoses[tag][1]:.2f} Z{tagPoses[tag][2]:.2f}", (0, frameHeight + i), font, 3, (255, 0, 255), 2, cv2.LINE_AA)
-        i -= 50
+        # --- frequency throttle ------------------------------------------
+        loop_elapsed = time.time() - loop_start
+        if loop_elapsed < target_period:
+            time.sleep(target_period - loop_elapsed)
 
-    cv2.imshow('frame', cv2.resize(frame, (1080, 720)))
-    if cv2.waitKey(1) & 0xFF == 27:  # ESC to quit
-        break
+    # ------------------------------------------------------------ cleanup
+    log.info("Shutting down VPS")
+    buf.stop()
+    cam.release()
+    if show_display:
+        cv2.destroyAllWindows()
+    log.info("=== SINGLE-CAMERA VPS STOPPED ===")
 
-# Cleanup
-cam.release()
-cv2.destroyAllWindows()
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

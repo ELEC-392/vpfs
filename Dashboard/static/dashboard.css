@@ -1,0 +1,614 @@
+/* Global Styles */
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    min-height: 100vh;
+    padding: 20px;
+}
+
+.container {
+    max-width: 1900px;
+    margin: 0 auto;
+    background: white;
+    border-radius: 12px;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+    overflow: hidden;
+}
+
+/* Header */
+header {
+    background: linear-gradient(135deg, #1e3c72 0%, #2a5298 100%);
+    color: white;
+    padding: 20px 30px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+header h1 {
+    font-size: 24px;
+    font-weight: 600;
+}
+
+.status {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+#connection-status {
+    padding: 6px 16px;
+    border-radius: 20px;
+    font-size: 14px;
+    font-weight: 500;
+}
+
+#connection-status.connected {
+    background: #10b981;
+    color: white;
+}
+
+#connection-status.disconnected {
+    background: #ef4444;
+    color: white;
+}
+
+/* Main Content Layout */
+.main-content {
+    display: flex;
+    min-height: 600px;
+    gap: 20px;
+    padding: 20px;
+}
+
+/* Left Column: Map only */
+.left-column {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    min-width: 0;
+}
+
+/* Right Panel: fares + teams side by side */
+.right-panel {
+    display: flex;
+    flex-direction: row;
+    gap: 16px;
+    align-items: flex-start;
+    flex-shrink: 0;
+}
+
+/* Map Section */
+.map-section {
+    background: #f8fafc;
+    border-radius: 8px;
+    padding: 20px;
+}
+
+#map-container {
+    position: relative;
+    width: 100%;
+    max-width: 1000px;
+    margin: 0 auto;
+    background: white;
+    border-radius: 8px;
+    box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+    overflow: hidden;
+}
+
+#map-image {
+    width: 100%;
+    height: auto;
+    display: block;
+}
+
+#fare-routes-layer {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 1;
+}
+
+#ducks-layer {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 2;
+}
+
+/* Duck Icons */
+.duck {
+    position: absolute;
+    width: 40px;
+    height: 40px;
+    transition: all 0.8s ease-out;
+    transform: translate(-50%, -50%);
+    pointer-events: auto;
+    cursor: pointer;
+    filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.3));
+}
+
+.duck img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+.duck:hover {
+    transform: translate(-50%, -50%) scale(1.3);
+    filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.5));
+    z-index: 100;
+}
+
+.duck .duck-badge {
+    position: absolute;
+    top: -6px;
+    right: -8px;
+    background: rgba(0, 0, 0, 0.75);
+    color: #fff;
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 1;
+    padding: 2px 4px;
+    border-radius: 8px;
+    white-space: nowrap;
+    pointer-events: none;
+    letter-spacing: 0.3px;
+}
+
+.duck .duck-label {
+    position: absolute;
+    top: -25px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(0, 0, 0, 0.8);
+    color: white;
+    padding: 4px 8px;
+    border-radius: 4px;
+    font-size: 11px;
+    white-space: nowrap;
+    opacity: 0;
+    transition: opacity 0.3s;
+    pointer-events: none;
+}
+
+.duck:hover .duck-label {
+    opacity: 1;
+}
+
+/* Teams Panel (kept for backwards compat, not used in main layout) */
+.teams-panel {
+    display: none;
+}
+
+.legend-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px;
+    background: #f9fafb;
+    border-radius: 8px;
+    border: 2px solid transparent;
+    transition: all 0.3s;
+    cursor: pointer;
+}
+
+.legend-item:hover {
+    background: #eff6ff;
+    border-color: #3b82f6;
+    transform: translateY(-2px);
+    box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+}
+
+.legend-item.active {
+    background: #dbeafe;
+    border-color: #3b82f6;
+}
+
+.legend-duck {
+    width: 36px;
+    height: 36px;
+    flex-shrink: 0;
+}
+
+.legend-duck img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.2));
+}
+
+.legend-info {
+    flex: 1;
+    min-width: 0;
+}
+
+.legend-name {
+    font-weight: 600;
+    color: #1f2937;
+    font-size: 13px;
+    margin-bottom: 3px;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 4px;
+}
+
+.legend-cs {
+    font-size: 9px;
+    font-weight: 600;
+    color: #7c3aed;
+    background: #ede9fe;
+    padding: 1px 5px;
+    border-radius: 6px;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.legend-coords {
+    font-size: 11px;
+    color: #6b7280;
+    font-family: 'Courier New', monospace;
+}
+
+.legend-stats {
+    font-size: 11px;
+    color: #065f46;
+    font-weight: 600;
+    font-family: 'Courier New', monospace;
+    margin-top: 1px;
+}
+
+.rep-neg {
+    color: #dc2626;
+}
+
+.legend-fare {
+    font-size: 11px;
+    color: #3b82f6;
+    font-weight: 500;
+    margin-top: 2px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: nowrap;
+    min-width: 0;
+}
+
+.fare-id-tag {
+    background: #1e3a5f;
+    color: #e0f2fe;
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 700;
+    font-family: 'Courier New', monospace;
+    flex-shrink: 0;
+}
+
+.fare-phase {
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.phase-to-pickup  { background: #dbeafe; color: #1d4ed8; }
+.phase-at-pickup  { background: #fef3c7; color: #92400e; }
+.phase-to-dropoff { background: #ede9fe; color: #5b21b6; }
+.phase-at-dropoff { background: #dcfce7; color: #166534; }
+
+/* Right Sidebar: Fares and Statistics */
+.right-sidebar {
+    width: 280px;
+    background: #ffffff;
+    padding: 16px;
+    border-radius: 8px;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    max-height: calc(100vh - 140px);
+}
+
+/* Teams Sidebar */
+.teams-sidebar {
+    width: 280px;
+    background: #ffffff;
+    padding: 16px;
+    border-radius: 8px;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+    overflow-y: auto;
+    max-height: calc(100vh - 140px);
+}
+
+.teams-sidebar h2 {
+    font-size: 18px;
+    margin-bottom: 15px;
+    color: #1f2937;
+    border-bottom: 2px solid #3b82f6;
+    padding-bottom: 8px;
+}
+
+#legend-items {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.right-sidebar h2 {
+    font-size: 18px;
+    margin-bottom: 15px;
+    color: #1f2937;
+    border-bottom: 2px solid #f59e0b;
+    padding-bottom: 8px;
+}
+
+.right-sidebar h3 {
+    font-size: 16px;
+    margin-bottom: 15px;
+    color: #1f2937;
+}
+
+/* Fares List */
+#fares-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 20px;
+    flex: 1;
+    overflow-y: auto;
+    overflow-x: visible;
+    padding-right: 5px;
+    min-height: 0;
+}
+
+/* Scrollbar styling for fares list */
+#fares-list::-webkit-scrollbar {
+    width: 8px;
+}
+
+#fares-list::-webkit-scrollbar-track {
+    background: #f1f1f1;
+    border-radius: 4px;
+}
+
+#fares-list::-webkit-scrollbar-thumb {
+    background: #888;
+    border-radius: 4px;
+}
+
+#fares-list::-webkit-scrollbar-thumb:hover {
+    background: #555;
+}
+
+.fare-item {
+    padding: 7px 10px;
+    background: #fef3c7;
+    border-radius: 6px;
+    border-left: 4px solid #f59e0b;
+    font-size: 12px;
+}
+
+.fare-item.special {
+    background: #dbeafe;
+    border-left-color: #3b82f6;
+}
+
+.fare-item.claimed {
+    opacity: 0.7;
+    background: #f3f4f6;
+    border-left-color: #9ca3af;
+}
+
+.fare-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+}
+
+.fare-id {
+    font-weight: 700;
+    color: #1f2937;
+    flex-shrink: 0;
+}
+
+.fare-pay {
+    font-weight: 700;
+    color: #065f46;
+    flex: 1;
+    text-align: left;
+    padding-left: 6px;
+}
+
+.fare-type {
+    font-size: 10px;
+    padding: 2px 6px;
+    background: #f59e0b;
+    color: white;
+    border-radius: 3px;
+    text-transform: uppercase;
+    font-weight: 600;
+}
+
+.fare-type.special {
+    background: #3b82f6;
+}
+
+.fare-details {
+    color: #6b7280;
+    line-height: 1.5;
+}
+
+.fare-distance {
+    display: inline-block;
+    margin-right: 10px;
+}
+
+.fare-timer {
+    color: #dc2626;
+    font-weight: 600;
+}
+
+.fare-timer.expiring-soon {
+    animation: blink 1s infinite;
+}
+
+@keyframes blink {
+    0%, 50%, 100% { opacity: 1; }
+    25%, 75% { opacity: 0.5; }
+}
+
+/* Statistics */
+.stats {
+    background: #f9fafb;
+    padding: 20px;
+    border-radius: 8px;
+    border: 1px solid #e5e7eb;
+}
+
+.stat-item {
+    display: flex;
+    justify-content: space-between;
+    padding: 8px 0;
+    border-bottom: 1px solid #e5e7eb;
+    font-size: 14px;
+}
+
+.stat-item:last-child {
+    border-bottom: none;
+}
+
+.stat-item span:first-child {
+    color: #6b7280;
+    font-weight: 500;
+}
+
+.stat-item span:last-child {
+    color: #1f2937;
+    font-weight: 600;
+}
+
+/* Responsive Design */
+@media (max-width: 1200px) {
+    .main-content {
+        flex-direction: column;
+    }
+
+    .right-panel {
+        flex-direction: column;
+        width: 100%;
+    }
+
+    .right-sidebar,
+    .teams-sidebar {
+        width: 100%;
+        max-height: 500px;
+    }
+}
+
+/* Animations */
+@keyframes pulse {
+    0%, 100% {
+        opacity: 1;
+    }
+    50% {
+        opacity: 0.7;
+    }
+}
+
+.duck.updating {
+    animation: pulse 0.5s ease-in-out;
+}
+
+/* Duck is out of the VPS tracking area — greyed out at origin */
+.duck.duck-offline {
+    opacity: 0.2;
+    filter: grayscale(100%) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.15));
+    transition: opacity 0.4s;
+    pointer-events: auto;
+}
+
+.duck.duck-offline:hover {
+    transform: translate(-50%, -50%) scale(1.2);
+    filter: grayscale(60%) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.3));
+    opacity: 0.5;
+}
+
+/* Match Countdown Widget */
+.countdown-widget {
+    background: linear-gradient(135deg, #1e3c72 0%, #2a5298 100%);
+    border-radius: 10px;
+    padding: 16px 20px;
+    margin: 16px 0;
+    color: white;
+    text-align: center;
+}
+
+.countdown-label {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    opacity: 0.75;
+    margin-bottom: 6px;
+}
+
+.countdown-time {
+    font-size: 42px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.05em;
+    line-height: 1;
+    margin-bottom: 10px;
+}
+
+.countdown-time.expiring {
+    color: #fca5a5;
+    animation: countdown-pulse 1s ease-in-out infinite;
+}
+
+.countdown-time.finished {
+    color: #9ca3af;
+    font-size: 28px;
+}
+
+.countdown-bar-bg {
+    background: rgba(255,255,255,0.2);
+    border-radius: 4px;
+    height: 6px;
+    overflow: hidden;
+}
+
+.countdown-bar {
+    height: 100%;
+    background: #34d399;
+    border-radius: 4px;
+    transition: width 1s linear, background 1s;
+    width: 100%;
+}
+
+.countdown-bar.expiring {
+    background: #f87171;
+}
+
+@keyframes countdown-pulse {
+    0%, 100% { opacity: 1; }
+    50%       { opacity: 0.4; }
+}

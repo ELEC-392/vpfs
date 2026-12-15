@@ -5,6 +5,16 @@ __pycache__/
 *.py[cod]
 *$py.class
 
+# Others
+# *.png
+calibration_images/
+competition*
+*.csv
+
+# Credentials (contain auth secrets)
+Config/teams.yaml
+Config/admin.yaml
+
 # C extensions
 *.so
 
