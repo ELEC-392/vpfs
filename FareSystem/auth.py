@@ -1,7 +1,7 @@
 """Authentication helpers for VPFS.
 
 Resolves a team number from a provided code based on operating mode:
-- match: validate the code against an internal mapping (_authCodes).
+- competition: validate the code against an internal mapping (_authCodes).
 - lab/home: interpret the input as a team number string.
 Returns -1 on failure.
 """
@@ -32,10 +32,10 @@ def authenticate(code: str, mode: Union[OperatingMode, str]) -> int:
     :returns: Corresponding team number, or -1 if not found
     """
     is_match = (
-            isinstance(mode, OperatingMode) and mode is OperatingMode.MATCH
-        ) or (isinstance(mode, str) and mode.lower() == "match")
+            isinstance(mode, OperatingMode) and mode is OperatingMode.COMPETITION
+        ) or (isinstance(mode, str) and mode.lower() == "competition")
 
-    # For match mode, check against auth code dict
+    # For competition mode, check against auth code dict
     if is_match:
         return _authCodes.get(code, -1)
     else:

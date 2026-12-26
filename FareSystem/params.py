@@ -4,9 +4,9 @@ from enum import Enum
 class OperatingMode(str, Enum):
     LAB = "Lab"
     HOME = "Home"
-    MATCH = "Match"
+    COMPETITION = "Competition"
 
-MODE = OperatingMode.MATCH
+MODE = OperatingMode.COMPETITION
 
 POSITION_TOLERANCE = 20
 PICKUP_DURATION = 5
