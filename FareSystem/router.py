@@ -24,7 +24,8 @@ import fms
 from jsonschema import validate
 from threading import Thread
 from auth import authenticate
-from params import MODE, OperatingMode, VIOLATION_STANDARD, VIOLATION_SEVERE, VIOLATION_STANDARD_FINE, VIOLATION_SEVERE_FINE
+from params import (MODE, OperatingMode, VIOLATION_STANDARD, VIOLATION_SEVERE, COLLISION_FINE,
+                    IDLE_FINE, IDLE_REPUTATION, ALPHA_MIN, ALPHA_MAX, ALPHA_DEFAULT, MIN_FARES_TO_RANK)
 from team import Team
 
 # fms.py already inserts Databases/ into sys.path, so recorder is importable here.
@@ -236,6 +237,11 @@ def _team_fare_state(team):
     return fare_state, fare_uid, fare_type
 
 
+def _violation_counts(team):
+    return {"STANDARD": team.standard_violations, "SEVERE": team.severe_violations,
+            "COLLISION": team.collisions, "IDLE": team.idles}
+
+
 @app.route("/api/referee/teams")
 @require_referee
 def api_referee_teams():
@@ -320,10 +326,7 @@ def api_referee_team_state(team_id):
         karma = team.karma
 
         # Show match-level totals in the counter; fare-level counters are for Safety First only
-        violations = {
-            "STANDARD": team.standard_violations,
-            "SEVERE":   team.severe_violations,
-        }
+        violations = _violation_counts(team)
         achievements = {"ZERO_DUCKS_GIVEN": 0, "YOU_SPIN_ME_ROUND": 0}
         safety_first_on_track = False
         holding_out_on_track  = False
@@ -347,6 +350,7 @@ def api_referee_team_state(team_id):
         "fareType":            fare_type,
         "karma":               karma,
         "violations":          violations,
+        "sirenOk":             team.currentFare is None or fms.fares[team.currentFare].sirenOk,
         "achievements":        achievements,
         "safetyFirstOnTrack": safety_first_on_track,
         "holdingOutOnTrack":  holding_out_on_track,
@@ -366,13 +370,19 @@ def api_referee_violation(team_id):
     vtype = data.get("type", "").upper()
     delta = data.get("delta", 0)
 
-    if vtype not in ("STANDARD", "SEVERE"):
-        return jsonify({"success": False, "message": "type must be STANDARD or SEVERE"}), 400
+    # (reputation lost, cash lost, team counters, per-fare counter)
+    kinds = {
+        "STANDARD":  (VIOLATION_STANDARD, 0, ("standard_violations",), "standard_violations"),
+        "SEVERE":    (VIOLATION_SEVERE, 0, ("severe_violations",), "severe_violations"),
+        "COLLISION": (VIOLATION_SEVERE, COLLISION_FINE, ("collisions",), "severe_violations"),
+        "IDLE":      (IDLE_REPUTATION, IDLE_FINE, ("idles",), None),
+    }
+    if vtype not in kinds:
+        return jsonify({"success": False, "message": f"type must be one of {tuple(kinds)}"}), 400
     if delta not in (1, -1):
         return jsonify({"success": False, "message": "delta must be 1 or -1"}), 400
 
-    penalty      = VIOLATION_STANDARD      if vtype == "STANDARD" else VIOLATION_SEVERE
-    cash_penalty = VIOLATION_STANDARD_FINE if vtype == "STANDARD" else VIOLATION_SEVERE_FINE
+    penalty, cash_penalty, counters, fare_counter = kinds[vtype]
     referee_id = session["referee_id"]
 
     with fms.mutex:
@@ -389,33 +399,16 @@ def api_referee_violation(team_id):
             fare_obj = fms.fares[team.currentFare]
             fare_uid = fare_obj.unique_id
 
-        if delta == 1:
-            team.karma = max(-100, min(100, team.karma - penalty))
-            team.money -= cash_penalty
-            team.standard_violations += (1 if vtype == "STANDARD" else 0)
-            team.severe_violations   += (1 if vtype == "SEVERE"   else 0)
-            if fare_obj is not None:  # also track on the fare for Safety First
-                if vtype == "STANDARD":
-                    fare_obj.standard_violations += 1
-                else:
-                    fare_obj.severe_violations += 1
-        else:  # undo — karma and cash always restored; decrement counters if positive
-            if vtype == "STANDARD" and team.standard_violations > 0:
-                team.standard_violations -= 1
-            elif vtype == "SEVERE" and team.severe_violations > 0:
-                team.severe_violations -= 1
-            if fare_obj is not None:
-                if vtype == "STANDARD" and fare_obj.standard_violations > 0:
-                    fare_obj.standard_violations -= 1
-                elif vtype == "SEVERE" and fare_obj.severe_violations > 0:
-                    fare_obj.severe_violations -= 1
-            team.karma = max(-100, min(100, team.karma + penalty))
-            team.money += cash_penalty
+        # Nothing to undo if none has been recorded
+        if delta == 1 or getattr(team, counters[0]) > 0:
+            team.karma = max(-100, min(100, team.karma - delta * penalty))
+            team.money -= delta * cash_penalty
+            for name in counters:
+                setattr(team, name, getattr(team, name) + delta)
+            if fare_obj is not None and fare_counter:  # also track on the fare for Safety First
+                setattr(fare_obj, fare_counter, max(0, getattr(fare_obj, fare_counter) + delta))
 
-        violations_resp = {
-            "STANDARD": team.standard_violations,
-            "SEVERE":   team.severe_violations,
-        }
+        violations_resp = _violation_counts(team)
 
     if recorder and match_id:
         if delta == 1:
@@ -424,6 +417,21 @@ def api_referee_violation(team_id):
             recorder.delete_latest_violation(match_id, team_id, vtype)
 
     return jsonify({"success": True, "violations": violations_resp})
+
+
+@app.route("/api/referee/team/<int:team_id>/no_siren", methods=["POST"])
+@require_referee
+def api_referee_no_siren(team_id):
+    """Toggle whether the siren ran for the whole of the team's emergency fare."""
+    with fms.mutex:
+        team = fms.teams.get(team_id)
+        if team is None or team.currentFare is None:
+            return jsonify({"success": False, "message": "Team has no active fare"}), 400
+        fare_obj = fms.fares[team.currentFare]
+        if not fare_obj.is_emergency:
+            return jsonify({"success": False, "message": "Not an emergency fare"}), 400
+        fare_obj.sirenOk = not fare_obj.sirenOk
+        return jsonify({"success": True, "sirenOk": fare_obj.sirenOk})
 
 
 @app.route("/api/referee/team/<int:team_id>/achievement", methods=["POST"])
@@ -840,7 +848,14 @@ def claim_fare(idx: int):
             message = "Match is not running"
         elif team in fms.teams.keys():
             if idx < len(fms.fares):
-                err = fms.fares[idx].claim_fare(idx, fms.teams[team])
+                claimant, new = fms.teams[team], fms.fares[idx]
+                # A team may give up its current fare to take an emergency fare
+                if (new.is_emergency and new.team is None and new.isActive
+                        and claimant.currentFare is not None):
+                    held = fms.fares[claimant.currentFare]
+                    if not held.is_emergency and not held.completed:
+                        held.abandon_for_emergency(claimant.currentFare, claimant)
+                err = new.claim_fare(idx, claimant)
                 if err is None:
                     success = True
                 else:
@@ -1247,13 +1262,22 @@ def whereami_update(json):
         print(f"Validation failed: {e}")
 
 
+def _team_alphas() -> dict:
+    """Each team's declared alpha from teams.yaml, held to the allowed range."""
+    path = Path(__file__).resolve().parents[1] / "Config" / "teams.yaml"
+    with path.open(encoding="utf-8") as fh:
+        teams = (yaml.safe_load(fh) or {}).get("teams", {})
+    return {int(k): min(ALPHA_MAX, max(ALPHA_MIN, float(v.get("alpha", ALPHA_DEFAULT))))
+            for k, v in teams.items()}
+
+
 @app.route("/ranking")
 def serve_ranking():
     """
     Serve the competition ranking page.
-    Ranks all teams that have completed at least one fare, aggregated across all matches.
+    Ranks all teams that have completed at least two fares, aggregated across all matches.
     Three columns: Overall (CS), Money, Reputation.
-    CS uses rank-based scoring: CS = 0.5 * money_rank + 0.5 * rep_rank (0–1, normalised).
+    CS uses rank-based scoring: CS = alpha * money_rank + (1 - alpha) * rep_rank (0–1, normalised).
     """
     if recorder is None:
         return "Database not available", 503
@@ -1292,8 +1316,9 @@ def serve_ranking():
                 JOIN teams t USING(team_id)
                 WHERE s.fares_completed > 0
                 GROUP BY t.team_id, t.name
+                HAVING SUM(s.fares_completed) >= ?
                 ORDER BY total_money DESC
-            """)
+            """, (MIN_FARES_TO_RANK,))
         else:
             cur.execute("""
                 SELECT
@@ -1335,18 +1360,27 @@ def serve_ranking():
         r['final_rep']   = r['final_rep']   or 0
 
     n = len(rows)
+    alphas = _team_alphas()
 
     # Assign rank-normalised scores (0 = last, 1 = first) for money and rep separately.
     # Sorted ascending so rank index 0 = worst → normalised 0, index n-1 = best → normalised 1.
-    by_money_sorted = sorted(rows, key=lambda r: r['total_money'])
+    # A negative balance counts as $0 in the score
+    by_money_sorted = sorted(rows, key=lambda r: max(0, r['total_money']))
     by_rep_sorted   = sorted(rows, key=lambda r: r['final_rep'])
 
-    money_rank = {r['team_id']: i / (n - 1) if n > 1 else 0.5 for i, r in enumerate(by_money_sorted)}
-    rep_rank   = {r['team_id']: i / (n - 1) if n > 1 else 0.5 for i, r in enumerate(by_rep_sorted)}
+    def ranks(ordered, value):
+        """0 (last) to 1 (first); ties share the average position."""
+        values = [value(r) for r in ordered]
+        return {r['team_id']: (values.index(value(r)) + (values.count(value(r)) - 1) / 2) / (n - 1) if n > 1 else 0.5
+                for r in ordered}
+
+    money_rank = ranks(by_money_sorted, lambda r: max(0, r['total_money']))
+    rep_rank   = ranks(by_rep_sorted, lambda r: r['final_rep'])
 
     for r in rows:
         tid = r['team_id']
-        r['cs']        = 0.5 * money_rank[tid] + 0.5 * rep_rank[tid]
+        alpha = alphas.get(tid, ALPHA_DEFAULT)
+        r['cs']        = alpha * money_rank[tid] + (1 - alpha) * rep_rank[tid]
         r['cs_pct']    = round(r['cs'] * 100)
         r['money_disp'] = round(r['total_money'])
         r['rep_disp']   = round(r['final_rep'])

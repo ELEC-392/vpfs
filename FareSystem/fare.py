@@ -5,7 +5,9 @@ from pathlib import Path
 from utils import Point
 from team import Team
 import time
-from params import POSITION_TOLERANCE, PICKUP_DURATION, ACHIEVEMENT_BONUS
+import yaml
+from params import (POSITION_TOLERANCE, PICKUP_DURATION, ACHIEVEMENT_BONUS,
+                    EMERGENCY_DROP_REPUTATION)
 from fare_types import (
     FareType,
     get_base_fare,
@@ -20,6 +22,18 @@ try:
     import recorder as _recorder
 except ImportError:
     _recorder = None
+
+
+def _load_zone_multipliers() -> dict:
+    """Congestion multiplier of each spawn point that has one, keyed by position."""
+    path = Path(__file__).resolve().parents[1] / "Config" / "spawn_points.yaml"
+    with path.open(encoding="utf-8") as fh:
+        points = yaml.safe_load(fh)["spawn_points"]
+    return {(float(p["coordinates"]["x"]), float(p["coordinates"]["y"])): float(p.get("multiplier", 1.0))
+            for p in points}
+
+
+ZONE_MULTIPLIERS = _load_zone_multipliers()
 
 
 def _rec_event(
@@ -65,6 +79,8 @@ class Fare:
         self.pickedUp = False
         self.completed = False
         self.paid = False
+        # Emergency only: cleared by the referee if the siren did not run all trip
+        self.sirenOk = True
 
         # Referee tracking (populated live during the fare)
         self.standard_violations: int = 0
@@ -75,19 +91,32 @@ class Fare:
         # Guard so EXPIRED_CLAIMED is emitted at most once per fare.
         self._expired_claimed_sent: bool = False
 
+    @property
+    def is_emergency(self) -> bool:
+        return self.type.name == "EMERGENCY"
+
+    def _paid_as(self) -> FareType:
+        """An emergency fare without the siren pays as a standard fare."""
+        return FareType["STANDARD"] if self.is_emergency and not self.sirenOk else self.type
+
+    def zone_multiplier(self) -> float:
+        """The higher of the pick-up and drop-off multipliers; they do not stack."""
+        return max(ZONE_MULTIPLIERS.get((p.x, p.y), 1.0) for p in (self.src, self.dest))
+
     def compute_fare(self) -> float:
         """
         Compute the fare earned from delivering this ducky
         :return:
         """
-        return self.dist * get_distance_fare(self.type) + get_base_fare(self.type)
+        kind = self._paid_as()
+        return self.zone_multiplier() * (self.dist * get_distance_fare(kind) + get_base_fare(kind))
 
     def compute_karma(self) -> float:
         """
         Compute the karma earned from delivering this ducky
         :return:
         """
-        return get_reputation(self.type)
+        return get_reputation(self._paid_as())
 
     def claim_fare(self, idx: int, team: Team) -> str | None:
         """
@@ -138,6 +167,25 @@ class Fare:
                    team_x=team.pos.x, team_y=team.pos.y,
                    money_after=team.money, karma_after=team.karma)
         return None
+
+    def abandon_for_emergency(self, idx: int, team: Team):
+        """
+        Give up the held fare so that the team can claim an emergency fare.
+        With a passenger on board the fare is lost and costs reputation;
+        before pick-up it simply returns to the pool.
+        """
+        if not self.pickedUp:
+            self.drop_fare(idx, team)
+            return
+        team.karma = max(-100, min(100, team.karma - EMERGENCY_DROP_REPUTATION))
+        self.dropped_teams.add(team.number)
+        self.isActive = False
+        self.inPosition = False
+        self._phaseTimeout = -1
+        team.currentFare = None
+        _rec_event(self.unique_id, "DROPPED", team_id=team.number,
+                   team_x=team.pos.x, team_y=team.pos.y,
+                   money_after=team.money, karma_after=team.karma)
 
     def pay_fare(self, teams : list[Team]):
         """

@@ -93,6 +93,28 @@
                             <button class="btn-plus"  data-action="violation" data-type="SEVERE" data-delta="1">+</button>
                         </div>
                     </div>
+                    <div class="counter-row">
+                        <span class="counter-label severe">Collision (severe, $20)</span>
+                        <div class="counter-controls">
+                            <button class="btn-minus" data-action="violation" data-type="COLLISION" data-delta="-1">−</button>
+                            <span class="counter-value" id="count-COLLISION">0</span>
+                            <button class="btn-plus"  data-action="violation" data-type="COLLISION" data-delta="1">+</button>
+                        </div>
+                    </div>
+                    <div class="counter-row">
+                        <span class="counter-label">Idling 60 s ($5)</span>
+                        <div class="counter-controls">
+                            <button class="btn-minus" data-action="violation" data-type="IDLE" data-delta="-1">−</button>
+                            <span class="counter-value" id="count-IDLE">0</span>
+                            <button class="btn-plus"  data-action="violation" data-type="IDLE" data-delta="1">+</button>
+                        </div>
+                    </div>
+                    <div class="counter-row">
+                        <span class="counter-label">Emergency siren</span>
+                        <div class="counter-controls">
+                            <button type="button" id="btn-siren" class="btn-plus" style="width:auto;padding:0 12px" disabled>No emergency</button>
+                        </div>
+                    </div>
                 </section>
 
                 <!-- ── Manual achievements ── -->

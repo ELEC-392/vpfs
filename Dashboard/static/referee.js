@@ -26,6 +26,13 @@ document.addEventListener("DOMContentLoaded", () => {
     // Delegate counter button clicks
     document.getElementById("active-state").addEventListener("click", onCounterClick);
 
+    document.getElementById("btn-siren").addEventListener("click", async () => {
+        const res = await fetch(`/api/referee/team/${selectedTeamId}/no_siren`, { method: "POST" });
+        const data = await res.json();
+        if (!data.success) showToast(data.message, true);
+        updateRightPanel();
+    });
+
     // Unassign button
     document.getElementById("btn-unassign").addEventListener("click", onUnassign);
 
@@ -227,6 +234,14 @@ function applyRightPanelData(data) {
     const v = data.violations || {};
     setCounter("STANDARD", v.STANDARD || 0);
     setCounter("SEVERE",    v.SEVERE   || 0);
+    setCounter("COLLISION", v.COLLISION || 0);
+    setCounter("IDLE",      v.IDLE      || 0);
+
+    const siren = document.getElementById("btn-siren");
+    const emergency = data.fareType === "EMERGENCY";
+    siren.disabled = locked || !emergency;
+    siren.textContent = !emergency ? "No emergency"
+        : data.sirenOk ? "Mark siren off" : "Siren off: paying standard (undo)";
 
     // Manual achievements (0 or 1 per fare)
     const a = data.achievements || {};
@@ -307,6 +322,8 @@ async function onCounterClick(e) {
                 const v = data.violations || {};
                 setCounter("STANDARD", v.STANDARD || 0);
                 setCounter("SEVERE",   v.SEVERE   || 0);
+                setCounter("COLLISION", v.COLLISION || 0);
+                setCounter("IDLE",      v.IDLE      || 0);
             } else {
                 const a = data.achievements || {};
                 setCounter("ZERO_DUCKS_GIVEN",  a.ZERO_DUCKS_GIVEN  || 0);

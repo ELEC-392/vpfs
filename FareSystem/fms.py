@@ -35,6 +35,8 @@ from team import Team
 from threading import Lock
 
 from fare_types import FareType
+from fare_gen import points as spawn_points, DIST_MIN
+from params import EMERGENCY_RELEASE_AT, EMERGENCY_LIFETIME, HOSPITAL
 
 # Match state (protected by mutex)
 matchRunning = False          # True while an active match is in progress
@@ -83,6 +85,9 @@ TARGET_FARES = 99
 # dashboard uses 3 s — we give 15 s to tolerate brief network gaps).
 TEAM_ABSENT_TIMEOUT: float = 15.0
 
+# Number of emergency fares released in this run.
+emergencyCount = 0
+
 # Cooldown timestamp used to stagger fare generation (prevents bursts).
 genCooldown = 0
 
@@ -115,6 +120,36 @@ def do_generation() -> bool:
 
     # Wait a full 3s to generate the last fare, earlier ones scaled linearly
     genCooldown = time.time() + (count / TARGET_FARES) * 3
+    return True
+
+
+def release_emergency() -> bool:
+    """Add the next emergency fare if it is due. Call with mutex held."""
+    global emergencyCount, fareSequence
+    if emergencyCount >= len(EMERGENCY_RELEASE_AT) or matchDuration <= 0:
+        return False
+    elapsed = 1 - (matchEndTime - time.time()) / matchDuration
+    if elapsed < EMERGENCY_RELEASE_AT[emergencyCount]:
+        return False
+    hospital = Point(*HOSPITAL)
+    busy = [p for f in fares if f.isActive for p in (f.src, f.dest)]
+    far = [s.point for s in spawn_points if s.point.dist(hospital) >= DIST_MIN]
+    src = random.choice([p for p in far if p not in busy] or far)
+    fare = Fare(src, hospital, FareType["EMERGENCY"], matchNum, fareSequence)
+    fare.expiry = time.time() + EMERGENCY_LIFETIME
+    fares.append(fare)
+    fareSequence += 1
+    emergencyCount += 1
+    print(f"Emergency fare (ID: {fare.unique_id})")
+    if _HAS_RECORDER:
+        from fare_types import get_base_fare, get_distance_fare
+        recorder.record_fare_spawn(
+            fare.unique_id, matchNum, fare.type.name,
+            fare.src.x, fare.src.y, fare.dest.x, fare.dest.y, fare.dist,
+            get_base_fare(fare.type), get_distance_fare(fare.type),
+            fare.compute_fare(), fare.compute_karma(), 1.0,
+            time.time(), fare.expiry)
+        recorder.record_event(fare.unique_id, matchNum, None, "SPAWNED")
     return True
 
 
@@ -159,6 +194,8 @@ def periodic():
                     # Update fare statuses
                     for idx, fare in enumerate(fares):
                         fare.periodic(idx, teams)
+
+                    release_emergency()
 
                     # Generate a new fare if needed
                     if do_generation():
@@ -235,7 +272,7 @@ def start_match():
       so fares don't age during the pause.
     No-op if already running.
     """
-    global matchEndTime, matchRunning, matchPaused, matchTimeRemain, fareSequence, _pauseStart
+    global matchEndTime, matchRunning, matchPaused, matchTimeRemain, fareSequence, _pauseStart, emergencyCount
     with mutex:
         if matchRunning:
             return
@@ -251,6 +288,7 @@ def start_match():
             # Fresh start
             random.seed(matchSeed)
             fareSequence = 0
+            emergencyCount = 0
             spin_round_awarded.clear()
             print(f"Match {matchNum} started with seed={matchSeed}")
             matchEndTime    = time.time() + matchDuration

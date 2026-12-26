@@ -7,7 +7,8 @@ from fare_types import FareType
 class FareProbability:
     def __init__(self, values: dict[FareType, float] | None = None):
         # Default to a uniform distribution across configured fare types
-        self._values: dict[FareType, float] = {fare_type: 1.0 for fare_type in FareType}
+        self._values: dict[FareType, float] = {fare_type: 0.0 if fare_type.name == "EMERGENCY" else 1.0
+                                              for fare_type in FareType}
         if values:
             for fare_type, weight in values.items():
                 self._values[fare_type] = float(weight)

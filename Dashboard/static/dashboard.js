@@ -35,7 +35,8 @@ class MapMonitor {
         // Fare type mapping (enum value to name)
         this.fareTypeMap = {
             0: 'STANDARD',
-            1: 'SPECIAL'
+            1: 'SPECIAL',
+            2: 'EMERGENCY'
         };
         
         // Team color mapping (based on duck colors)

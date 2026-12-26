@@ -61,6 +61,7 @@ spawn_points:
 
   - id: 7
     name: "P7"
+    multiplier: 1.25
     coordinates:
       x: 255.0
       y: 122.0
@@ -71,6 +72,7 @@ spawn_points:
 
   - id: 8
     name: "P8"
+    multiplier: 1.25
     coordinates:
       x: 170.0
       y: 122.0
@@ -81,6 +83,7 @@ spawn_points:
 
   - id: 9
     name: "P9"
+    multiplier: 1.25
     coordinates:
       x: 80.0
       y: 122.0
@@ -161,6 +164,7 @@ spawn_points:
 
   - id: 17
     name: "P17"
+    multiplier: 1.1
     coordinates:
       x: 585.0
       y: 325.0
@@ -181,6 +185,7 @@ spawn_points:
 
   - id: 19
     name: "P19"
+    multiplier: 1.1
     coordinates:
       x: 576.0
       y: 455.0
@@ -191,6 +196,7 @@ spawn_points:
 
   - id: 20
     name: "P20"
+    multiplier: 1.1
     coordinates:
       x: 525.0
       y: 392.0
@@ -201,6 +207,7 @@ spawn_points:
 
   - id: 21
     name: "P21"
+    multiplier: 1.1
     coordinates:
       x: 452.0
       y: 360.0
@@ -229,4 +236,35 @@ spawn_points:
       STANDARD: 0.3
       SPECIAL: 0.7
 
- 
+  - id: 24
+    name: "P24"   # Arena; confirm position on the mats
+    multiplier: 1.25
+    coordinates:
+      x: 181.0
+      y: 410.0
+    active: true
+    fare_type_bias:
+      STANDARD: 0.3
+      SPECIAL: 0.7
+
+  - id: 25
+    name: "P25"   # Hospital; confirm position on the mats
+    multiplier: 1.25
+    coordinates:
+      x: 93.0
+      y: 299.0
+    active: true
+    fare_type_bias:
+      STANDARD: 0.3
+      SPECIAL: 0.7
+
+  - id: 26
+    name: "P26"   # School; confirm position on the mats
+    multiplier: 1.25
+    coordinates:
+      x: 379.0
+      y: 232.0
+    active: true
+    fare_type_bias:
+      STANDARD: 0.3
+      SPECIAL: 0.7
