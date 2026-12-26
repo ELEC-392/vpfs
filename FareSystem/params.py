@@ -27,7 +27,12 @@ IDLE_REPUTATION:    Final[float] = 2.0    # reputation lost per 60 s of idling
 
 # Emergency fares
 EMERGENCY_DROP_REPUTATION: Final[float] = 10.0   # lost when a passenger is dropped for an emergency
-EMERGENCY_RELEASE_AT = (0.2, 0.45, 0.7)          # fraction of the run at which each one appears
+EMERGENCY_FARES_PER_RUN: Final[int] = 6          # change this to release more or fewer
+EMERGENCY_WINDOW = (0.1, 0.8)                    # first and last release, as fractions of the run
+# Release times, evenly spaced across the window
+EMERGENCY_RELEASE_AT = tuple(
+    EMERGENCY_WINDOW[0] + i * (EMERGENCY_WINDOW[1] - EMERGENCY_WINDOW[0]) / max(1, EMERGENCY_FARES_PER_RUN - 1)
+    for i in range(EMERGENCY_FARES_PER_RUN))
 EMERGENCY_LIFETIME: Final[int] = 180             # seconds it can be claimed
 HOSPITAL = (93.0, 299.0)                         # spawn point P25; confirm on the mats
 
