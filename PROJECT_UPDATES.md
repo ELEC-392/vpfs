@@ -78,8 +78,7 @@
   - 403 for unauthorized access to other team's position
 
 ### How Authentication Works
-- **LAB/HOME Mode**: Auth code = team number as string (e.g., `auth=1`)
-- **MATCH Mode**: Auth code = secret string mapped in `FareSystem/auth.py`
+- **All modes**: Auth code = the team's secret code from `Config/teams.yaml` (the 3D print code)
 - Uses existing `authenticate()` function for consistency
 
 ---

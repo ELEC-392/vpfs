@@ -79,6 +79,8 @@ Once you have an established connection, use this IP address as the server addre
 ### Dashboard Configuration
 Once the VPFS server is running, go to http://localhost:5000/static/dashboard.html to view the dashboard. This will provide an overview of the current active match, teams, and fares.
 
+Your code sends requests to the server with your team code, the same code you use to submit 3D prints. Before starting the server, copy `Config/teams.example.yaml` to `Config/teams.yaml` and enter your team number and code. Set `MODE` in `FareSystem/params.py` to `OperatingMode.LAB` to use the dashboard steps below.
+
 To add your team to the current "match", simply enter your team number and press add. You should see a new entry appear.
 ![Adding team 1](Readme Images/Add Team.png)
 

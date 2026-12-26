@@ -503,7 +503,7 @@ def serve_status():
       - auth: team code or team number depending on mode
     """
     auth_code = request.args.get("auth")  # None if missing
-    team = authenticate(auth_code, MODE) if auth_code else -1
+    team = authenticate(auth_code) if auth_code else -1
 
     # Update last poll time if team exists
     if team in fms.teams:
@@ -842,7 +842,7 @@ def claim_fare(idx: int):
     - Query: auth carries code/team depending on mode.
     Only allowed while the match is running.
     """
-    team = authenticate(request.args.get("auth", default=""), MODE)
+    team = authenticate(request.args.get("auth", default=""))
     with fms.mutex:
         success = False
         message = f"Team {team} has successfully claimed fare {idx}"
@@ -884,7 +884,7 @@ def drop_fare(idx: int):
     picked up, the fare's reputation value is deducted from the team's karma.
     Only allowed while the match is running.
     """
-    team = authenticate(request.args.get("auth", default=""), MODE)
+    team = authenticate(request.args.get("auth", default=""))
     with fms.mutex:
         success = False
         message = f"Team {team} has successfully dropped fare {idx}"
@@ -917,7 +917,7 @@ def current_fare(team: int):
     Query params:
       - auth: team code or team number depending on mode
     """
-    authenticated_team = authenticate(request.args.get("auth", default=""), MODE)
+    authenticated_team = authenticate(request.args.get("auth", default=""))
     if authenticated_team == -1:
         return jsonify({"fare": None, "message": "Authentication failed"}), 401
     if authenticated_team != team:
@@ -948,7 +948,7 @@ def team_status(team: int):
     Query params:
       - auth: team code or team number depending on mode
     """
-    authenticated_team = authenticate(request.args.get("auth", default=""), MODE)
+    authenticated_team = authenticate(request.args.get("auth", default=""))
     if authenticated_team == -1:
         return jsonify({"status": None, "message": "Authentication failed"}), 401
     if authenticated_team != team:
@@ -1137,7 +1137,7 @@ def whereami_get(team: int):
     """
     # Authenticate the request
     auth_code = request.args.get("auth", default="")
-    authenticated_team = authenticate(auth_code, MODE)
+    authenticated_team = authenticate(auth_code)
     
     # Check if authentication succeeded
     if authenticated_team == -1:

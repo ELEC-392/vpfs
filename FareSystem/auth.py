@@ -1,46 +1,32 @@
 """Authentication helpers for VPFS.
 
-Resolves a team number from a provided code based on operating mode:
-- competition: validate the code against an internal mapping (_authCodes).
-- lab/home: interpret the input as a team number string.
+Every operating mode resolves a team from its secret team code, the same code
+the team uses to submit 3D prints. Codes are read from Config/teams.yaml,
+which is not tracked by git; see Config/teams.example.yaml.
 Returns -1 on failure.
 """
 
 from pathlib import Path
 import yaml
 
-from params import OperatingMode
-from typing import Union
-
-# _authCodes: dict[str : int] = {
-#     "asdf" : 7
-# }
 
 def _load_auth_codes() -> dict[str, int]:
     config_path = Path(__file__).resolve().parents[1] / "Config" / "teams.yaml"
-    with open(config_path) as f:
+    if not config_path.exists():
+        print(f"No {config_path}: copy Config/teams.example.yaml to teams.yaml and add your team code. "
+              "All codes will be rejected until then.")
+        return {}
+    with open(config_path, encoding="utf-8") as f:
         data = yaml.safe_load(f)
-    return {info["auth"]: team_id for team_id, info in data["teams"].items()}
+    # str() because YAML reads an all-digit code as a number
+    return {str(info["auth"]).strip(): team_id for team_id, info in data["teams"].items()}
 
 _authCodes: dict[str, int] = _load_auth_codes()
 
-def authenticate(code: str, mode: Union[OperatingMode, str]) -> int:
+def authenticate(code: str) -> int:
     """
     Get the team corresponding to a given authentication code
-    :param code: Provided authentication code
-    :param mode: Server operating mode
+    :param code: Provided team code
     :returns: Corresponding team number, or -1 if not found
     """
-    is_match = (
-            isinstance(mode, OperatingMode) and mode is OperatingMode.COMPETITION
-        ) or (isinstance(mode, str) and mode.lower() == "competition")
-
-    # For competition mode, check against auth code dict
-    if is_match:
-        return _authCodes.get(code, -1)
-    else:
-        try:
-            return int(code)
-        except ValueError as e:
-            print(f"Expected team number, not code {code}")
-            return -1
+    return _authCodes.get(code.strip(), -1)

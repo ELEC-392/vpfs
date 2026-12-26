@@ -1,0 +1,8 @@
+# Copy this file to teams.yaml (which git ignores) and fill it in.
+# At home you only need your own team. "auth" is your team code, the same one
+# you use to submit 3D prints. Keep it in quotes.
+teams:
+  1:                      # team number on the server
+    name: "My Team"
+    auth: "your-team-code"
+    alpha: 0.5            # money weighting in the ranking, 0.3 to 0.7

@@ -11,7 +11,7 @@ from typing import Optional
 # Configuration
 BASE_URL = "http://localhost:5000"
 TEAMS = [1, 2, 3]  # Team numbers to test with
-MODE = "LAB"  # LAB mode uses team number as auth code
+TEAM_CODES = {}  # {team number: team code}, matching Config/teams.yaml
 
 class FareSystemTester:
     def __init__(self, base_url: str = BASE_URL):
@@ -19,8 +19,8 @@ class FareSystemTester:
         self.session = requests.Session()
     
     def get_auth_code(self, team_num: int) -> str:
-        """Get authentication code for a team (LAB mode = team number as string)"""
-        return str(team_num)
+        """Get the team code for a team"""
+        return TEAM_CODES.get(team_num, "")
     
     def check_server(self) -> bool:
         """Check if VPFS server is running"""
