@@ -205,6 +205,9 @@ class Fare:
             # Delivering team never dropped this fare = fully autonomous from claim to delivery
             if self.team not in self.dropped_teams:
                 self.achievements.add("LOOK_MA_NO_HANDS")
+            # These bonuses are for standard and special fares only
+            if self.is_emergency:
+                self.achievements.clear()
 
             # Each achievement stacks a flat +ACHIEVEMENT_BONUS on the base karma
             base_karma = self.compute_karma()

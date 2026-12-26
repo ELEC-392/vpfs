@@ -465,6 +465,10 @@ def api_referee_achievement(team_id):
         fare_obj = fms.fares[team.currentFare]
         fare_uid = fare_obj.unique_id
 
+        if fare_obj.is_emergency:
+            return jsonify({"success": False,
+                            "message": "This achievement does not apply to emergency fares"}), 400
+
         if atype in fare_obj.achievements:
             return jsonify({"success": False, "message": "Achievement already granted for this fare"}), 400
 
