@@ -252,7 +252,7 @@ VehiclePositioningSystem/
 
 ### Operating Modes
 - **LAB**: Development mode, simple team number authentication
-- **HOME**: Similar to LAB mode
+- **SIMULATION**: Fares run against the driving simulator
 - **MATCH**: Competition mode, uses secret authentication codes
 
 ---

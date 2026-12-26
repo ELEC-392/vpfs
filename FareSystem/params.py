@@ -3,7 +3,7 @@ from enum import Enum
 
 class OperatingMode(str, Enum):
     LAB = "Lab"
-    HOME = "Home"
+    SIMULATION = "Simulation"
     COMPETITION = "Competition"
 
 MODE = OperatingMode.COMPETITION

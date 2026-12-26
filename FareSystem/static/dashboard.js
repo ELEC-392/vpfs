@@ -2,7 +2,7 @@ var teamsDiv, activeFareDiv, pastFareDiv, pastFareDivider;
 
 var opMode = "";
 const LAB_OP = "Lab";
-const HOME_OP = "Home";
+const SIMULATION_OP = "Simulation";
 const MATCH_OP = "Competition";
 
 // Tracks fare IDs already seen as paid — used to fire confetti only on new completions.
