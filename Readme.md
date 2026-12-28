@@ -77,19 +77,17 @@ If you have issues at this step, you can ask for help on OnQ. Make sure to inclu
 Once you have an established connection, use this IP address as the server address in your code.
 
 ### Dashboard Configuration
-Once the VPFS server is running, go to http://localhost:5000/static/dashboard.html to view the dashboard. This will provide an overview of the current active match, teams, and fares.
+Before starting the server, create two files in `Config` (git ignores both):
 
-Your code sends requests to the server with your team code, the same code you use to submit 3D prints. Before starting the server, copy `Config/teams.example.yaml` to `Config/teams.yaml` and enter your team number and code. Set `MODE` in `FareSystem/params.py` to `OperatingMode.LAB` to use the dashboard steps below.
+1. Copy `teams.example.yaml` to `teams.yaml` and enter your team number and code. Your code sends requests to the server with this team code, the same code you use to submit 3D prints.
+2. Copy `admin.example.yaml` to `admin.yaml` and choose your own values. The server will not start without this file.
 
-To add your team to the current "match", simply enter your team number and press add. You should see a new entry appear.
-![Adding team 1](Readme Images/Add Team.png)
+Once the server is running, there are two pages of interest:
 
-Now set the match number and duration above. If you just want to test how your vehicle responds to fares you can set the match duration to some very large number so it runs forever. If you want to test how your veihcle responds to match start/finish, then use a smaller number.
+- http://localhost:5000/dashboard shows the map, open fares and teams.
+- http://localhost:5000/admin is where you set up and run a match. Log in with the `code` from `admin.yaml`.
 
-The duration input is provided in seconds, so a 5-minute test match would have a duration of 300.
-
-Click the "Apply" button to load the match config, and then the start button when you are ready to test.
-![Configuring Match 1 for 300 seconds](ReadmeImages/match_config.png)
+On the admin page, choose your teams and click "Save Configuration". Then enter a match number and duration (in minutes), click "Configure", and click "Start". Use a long duration to test how your vehicle responds to fares, or a short one to test match start and finish.
 
 ### Fare Information
 The dashboard provides you with quite a bit of information about the state of fares, since it's designed to help us make sure things are running smooth at competition.

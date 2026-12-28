@@ -1,0 +1,9 @@
+# Copy this file to admin.yaml (which git ignores) and replace every value.
+# The server will not start without admin.yaml. Never commit real codes.
+code: "choose-an-admin-code"          # password for /admin/login
+secret_key: "long-random-string"      # signs login sessions
+# e.g. python -c "import secrets; print(secrets.token_hex(32))"
+referees:                             # optional; logins for /referee
+  ref1:
+    name: "Referee One"
+    code: "choose-a-referee-code"
