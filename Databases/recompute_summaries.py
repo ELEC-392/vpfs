@@ -22,7 +22,7 @@ from pathlib import Path
 # ---------------------------------------------------------------------------
 # Defaults that match Team.__init__ when check_fails == 0
 # ---------------------------------------------------------------------------
-DEFAULT_MONEY_START = 1000.0
+DEFAULT_MONEY_START = 0.0
 DEFAULT_KARMA_START = 30.0
 
 
@@ -37,11 +37,18 @@ def _last_money_karma(conn: sqlite3.Connection, match_id: int, team_id: int):
     """Return (money_end, karma_end) for a team at the end of a match.
 
     Strategy (in order):
-    1. Latest fare_event with money_after set (written for PAID / DROPPED events).
-    2. Existing match_team_summary row — recorder.py writes this from the live
-       in-process snapshot at match end and will have correct values for teams
-       whose last action was mid-fare (no PAID/DROPPED ever recorded for them).
+    1. Existing match_team_summary row: recorder.py writes it from the live
+       snapshot at match end, so it includes penalties applied after the last fare.
+    2. Latest fare_event with money_after set (written for PAID / DROPPED events).
     """
+    row = conn.execute(
+        "SELECT money_end, karma_end FROM match_team_summary"
+        " WHERE match_id=? AND team_id=?",
+        (match_id, team_id),
+    ).fetchone()
+    if row and row["money_end"] is not None:
+        return row["money_end"], row["karma_end"]
+
     row = conn.execute(
         """SELECT money_after, karma_after
            FROM fare_events
@@ -54,15 +61,6 @@ def _last_money_karma(conn: sqlite3.Connection, match_id: int, team_id: int):
     if row:
         return row["money_after"], row["karma_after"]
 
-    # Fallback: existing summary row (captured live by recorder.py at match end).
-    row = conn.execute(
-        "SELECT money_end, karma_end FROM match_team_summary"
-        " WHERE match_id=? AND team_id=?",
-        (match_id, team_id),
-    ).fetchone()
-    if row and row["money_end"] is not None:
-        return row["money_end"], row["karma_end"]
-
     return None, None
 
 
@@ -72,7 +70,7 @@ def _money_karma_start(conn: sqlite3.Connection, match_id: int, team_id: int):
 
     Strategy:
     1. If a summary row already exists with non-NULL start values, keep them.
-    2. Otherwise fall back to the known defaults (1000 money, 30 karma).
+    2. Otherwise fall back to the known defaults (0 money, 30 karma).
     """
     row = conn.execute(
         "SELECT money_start, karma_start FROM match_team_summary"

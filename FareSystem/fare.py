@@ -153,6 +153,10 @@ class Fare:
         """
         if self.team != team.number:
             return f"Fare {idx} is not claimed by team {team.number}"
+        # Paid, rescued and abandoned fares keep their team for the record, so check
+        # that this is still the fare in hand
+        if not self.isActive or self.completed or team.currentFare != idx:
+            return f"Fare {idx} is no longer held by team {team.number}"
 
         if self.pickedUp:
             team.karma -= self.compute_karma()

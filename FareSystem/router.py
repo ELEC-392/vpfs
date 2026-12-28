@@ -539,6 +539,10 @@ def serve_teams():
     Intended for dashboard/monitoring use.
     """
     data = []
+    try:
+        alphas = _team_alphas()
+    except OSError:  # Lab mode may run without teams.yaml
+        alphas = {}
     with fms.mutex:
         for team in fms.teams.values():
             fare_state = None
@@ -566,7 +570,8 @@ def serve_teams():
                 },
                 "lastPosUpdate": team.lastPosUpdate,
                 "lastStatus": team.lastStatus,
-                "teleop": team.teleop
+                "teleop": team.teleop,
+                "alpha": alphas.get(team.number, ALPHA_DEFAULT)
             })
     return jsonify(data)
 
@@ -657,6 +662,7 @@ def auto_register_teams():
         teams_cfg = data.get('teams', {})
 
         with fms.mutex:
+            fms.release_fares(set(fms.teams))
             fms.teams.clear()
             for kit_id, info in teams_cfg.items():
                 check_fails = info.get('check_fails', 0)
@@ -715,6 +721,7 @@ def configure_teams():
         
         with fms.mutex:
             # Clear existing teams
+            fms.release_fares(set(fms.teams))
             fms.teams.clear()
             
             # Add new teams
@@ -767,6 +774,7 @@ def clear_teams():
     
     try:
         with fms.mutex:
+            fms.release_fares(set(fms.teams))
             fms.teams.clear()
         
         # Broadcast update to map monitor
@@ -792,6 +800,7 @@ def remove_team(team_number):
             if team_number not in fms.teams:
                 return jsonify({"success": False, "message": f"Team {team_number} not found"}), 404
             
+            fms.release_fares({team_number})
             del fms.teams[team_number]
         
         # Broadcast update to map monitor
@@ -1040,7 +1049,9 @@ def admin_configure_match():
 def admin_start_match():
     """Start the configured match."""
     try:
-        fms.start_match()
+        error = fms.start_match()
+        if error:
+            return jsonify({"success": False, "message": error}), 409
         return jsonify({"success": True, "message": "Match started"})
     except Exception as e:
         return jsonify({"success": False, "message": str(e)}), 400
@@ -1447,13 +1458,6 @@ def serve_ranking():
 
 
 if __name__ == "__main__":
-    # Start background periodic task that advances match/fare state
-    Thread(target=fms.periodic, daemon=True).start()
-    # Start the DB recorder (creates/verifies schema on first run).
-    if recorder is not None:
-        recorder.start()
-    # Start HTTP + Socket.IO server; bind to all interfaces
-    sock.run(app, host='0.0.0.0', allow_unsafe_werkzeug=True)
     # Start background periodic task that advances match/fare state
     Thread(target=fms.periodic, daemon=True).start()
     # Start the DB recorder (creates/verifies schema on first run).

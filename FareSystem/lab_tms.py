@@ -21,6 +21,7 @@ def lab_remove_team(team: int):
     with fms.mutex:
         if team not in fms.teams:
             return f"Team {team} not found", 404
+        fms.release_fares({team})
         del fms.teams[team]
     return f"Team {team} removed", 200
 
@@ -41,5 +42,7 @@ def lab_config_match():
 def lab_start_match():
     if MODE is not OperatingMode.LAB:
         return "Start allowed only in LAB mode", 403
-    fms.start_match()
+    error = fms.start_match()
+    if error:
+        return error, 409
     return "OK", 200

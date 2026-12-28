@@ -264,19 +264,49 @@ def _shift_fare_timestamps(secs: float):
             fare._phaseTimeout += secs
 
 
-def start_match():
+def _reset_run():
+    """Clear fares and return every team to starting scores. Call with mutex held."""
+    fares.clear()
+    for number, team in list(teams.items()):
+        teams[number] = team.fresh()
+    spin_round_awarded.clear()
+
+
+def release_fares(numbers):
+    """
+    Return the fares held by teams that are about to be removed to the pool,
+    without penalty. Call with mutex held, before removing the teams.
+    """
+    for fare in fares:
+        if fare.team not in numbers or fare.paid or not fare.isActive:
+            continue
+        if fare.completed:
+            fare.pay_fare(teams)
+            continue
+        teams[fare.team].currentFare = None
+        fare.team = None
+        fare.inPosition = False
+        fare.pickedUp = False
+        fare._phaseTimeout = -1
+
+
+def start_match() -> str | None:
     """
     Start or resume the match.
     - First start: seeds RNG, resets fare counter, starts from matchDuration.
     - Resume after pause: continues from matchTimeRemain, shifting fare timestamps
       so fares don't age during the pause.
-    No-op if already running.
+    No-op if already running. A fresh start resets scores and fares.
+
+    Returns an error message if the configured match has already finished.
     """
     global matchEndTime, matchRunning, matchPaused, matchTimeRemain, fareSequence, _pauseStart, emergencyCount
     with mutex:
         if matchRunning:
             return
-        if matchPaused and matchTimeRemain > 0:
+        if matchPaused and matchTimeRemain <= 0:
+            return f"Match {matchNum} has finished; press Reset or configure a new match"
+        if matchPaused:
             # Shift fare timestamps forward by the duration of the pause
             pauseDuration = time.time() - _pauseStart
             _shift_fare_timestamps(pauseDuration)
@@ -289,9 +319,7 @@ def start_match():
             random.seed(matchSeed)
             fareSequence = 0
             emergencyCount = 0
-            spin_round_awarded.clear()
-            for team in teams.values():
-                team.teleop = False
+            _reset_run()
             print(f"Match {matchNum} started with seed={matchSeed}")
             matchEndTime    = time.time() + matchDuration
             matchTimeRemain = matchDuration
@@ -323,10 +351,11 @@ def pause_match():
 
 def cancel_match():
     """
-    Stop and reset the match, discarding remaining time and clearing all fares.
+    Stop and reset the match, discarding remaining time, clearing all fares and
+    returning the registered teams to their starting scores.
     Used by the Reset button.
     """
-    global matchEndTime, matchRunning, matchPaused, matchTimeRemain, fares
+    global matchEndTime, matchRunning, matchPaused, matchTimeRemain
     with mutex:
         # Only record a match end here when the match was actively running or
         # was paused mid-match (matchTimeRemain > 0).  When the timer has already
@@ -339,6 +368,4 @@ def cancel_match():
         matchRunning    = False
         matchPaused     = False
         matchTimeRemain = 0
-        fares           = []
-        teams.clear()
-        spin_round_awarded.clear()
+        _reset_run()

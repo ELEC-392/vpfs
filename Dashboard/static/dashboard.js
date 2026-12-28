@@ -501,19 +501,23 @@ class MapMonitor {
         const legendContainer = document.getElementById('legend-items');
         legendContainer.innerHTML = '';
 
-        // Compute competition score CS = 0.5 * Ĉ + 0.5 * R̂
-        // where Ĉ and R̂ are min-max normalised money and reputation across all teams.
-        const moneyValues = this.teams.map(t => (this.teamData[t.id] || {}).money ?? 0);
-        const repValues   = this.teams.map(t => (this.teamData[t.id] || {}).rep   ?? 0);
-        const minM = Math.min(...moneyValues), maxM = Math.max(...moneyValues);
-        const minR = Math.min(...repValues),   maxR = Math.max(...repValues);
-        const norm = (v, lo, hi) => (hi === lo) ? 0.5 : (v - lo) / (hi - lo);
+        // Same formula as /ranking: CS = alpha * money rank + (1 - alpha) * rep rank,
+        // ranks from 0 (last) to 1 (first), ties averaged, negative money counted as $0.
+        const moneyOf = t => Math.max(0, (this.teamData[t.id] || {}).money ?? 0);
+        const repOf   = t => (this.teamData[t.id] || {}).rep ?? 0;
+        const rank = (value, valueOf) => {
+            const n = this.teams.length;
+            if (n < 2) return 0.5;
+            const values = this.teams.map(valueOf);
+            const below = values.filter(v => v < value).length;
+            const equal = values.filter(v => v === value).length;
+            return (below + (equal - 1) / 2) / (n - 1);
+        };
 
         const teamsWithCS = this.teams.map(team => {
-            const td = this.teamData[team.id] || {};
-            const cHat = norm(td.money ?? 0, minM, maxM);
-            const rHat = norm(td.rep   ?? 0, minR, maxR);
-            return { team, cs: 0.5 * cHat + 0.5 * rHat };
+            const alpha = (this.teamData[team.id] || {}).alpha ?? 0.5;
+            const cs = alpha * rank(moneyOf(team), moneyOf) + (1 - alpha) * rank(repOf(team), repOf);
+            return { team, cs };
         }).sort((a, b) => b.cs - a.cs);
 
         teamsWithCS.forEach(({ team, cs }) => {
