@@ -150,6 +150,7 @@ class MapMonitor {
                 this.fares = await faresResp.json();
                 console.log('Fetched fares:', this.fares.length, this.fares);
                 this.renderFares();
+                this.renderEmergencies();
                 if (settingResp.ok) {
                     const setting = await settingResp.json();
                     this.fareRoutesVisible = setting.visible;
@@ -259,6 +260,7 @@ class MapMonitor {
                     this.teamData[team.number] = team;
                 });
                 this.renderLegend();   // re-render to update CS scores and ordering
+                this.renderEmergencies();
                 if (this.fareRoutesVisible !== false) {
                     this.renderFareRoutes();
                 } else {
@@ -573,7 +575,8 @@ class MapMonitor {
             if (fareElement) {
                 const teamData = this.teamData[team.id];
                 if (teamData && teamData.currentFare !== null && teamData.currentFare !== undefined) {
-                    const fare = this.fares[teamData.currentFare];
+                    // currentFare is the fare's id; /fares lists only active fares
+                    const fare = this.fares.find(f => f.id === teamData.currentFare);
                     const fareId = fare ? fare.id : teamData.currentFare;
                     const phaseMap = {
                         'to_pickup':  { icon: '🚕', label: 'to pickup',   cls: 'phase-to-pickup'  },
@@ -585,7 +588,8 @@ class MapMonitor {
                     const phaseHtml = phase
                         ? ` <span class="fare-phase ${phase.cls}">${phase.icon} ${phase.label}</span>`
                         : '';
-                    fareElement.innerHTML = `<span class="fare-id-tag">#${fareId}</span>${phaseHtml}`;
+                    const siren = this.isEmergency(fare) ? '🚑 ' : '';
+                    fareElement.innerHTML = `${siren}<span class="fare-id-tag">#${fareId}</span>${phaseHtml}`;
                     fareElement.style.display = 'block';
                 } else {
                     fareElement.innerHTML = '';
@@ -606,7 +610,7 @@ class MapMonitor {
         const now = Date.now() / 1000;
         const activeFares = this.fares.filter(fare => {
             // If claimed and expired, don't show it
-            if (fare.claimed && fare.expiry < now) {
+            if (fare.claimed && fare.expiry < now && !this.isEmergency(fare)) {
                 return false;
             }
             return true;
@@ -626,6 +630,9 @@ class MapMonitor {
         faresContainer.innerHTML = '';
         let renderedCount = 0;
         
+        // Emergency fares go to the top of the list
+        activeFares.sort((a, b) => this.isEmergency(b) - this.isEmergency(a));
+
         activeFares.forEach((fare, index) => {
             try {
                 const fareElement = document.createElement('div');
@@ -640,8 +647,10 @@ class MapMonitor {
                 
                 const isSpecial = fareTypeName === 'SPECIAL';
                 const isClaimed = fare.claimed;
+                const isEmergency = this.isEmergency(fare);
                 
-                fareElement.className = `fare-item ${isSpecial ? 'special' : ''} ${isClaimed ? 'claimed' : ''}`;
+                const typeClass = isEmergency ? 'emergency' : (isSpecial ? 'special' : '');
+                fareElement.className = `fare-item ${typeClass} ${isClaimed ? 'claimed' : ''}`;
                 fareElement.dataset.fareId = fare.id;
                 fareElement.dataset.expiry = fare.expiry;
                 
@@ -662,8 +671,11 @@ class MapMonitor {
                     <div class="fare-header">
                         <span class="fare-id">#${fare.id}${isClaimed ? ' \uD83D\uDD12' : ''}</span>
                         <span class="fare-pay">$${fare.pay.toFixed(2)}</span>
-                        <span class="fare-type ${isSpecial ? 'special' : ''}">${fareTypeName}</span>
+                        <span class="fare-type ${typeClass}">${isEmergency ? '🚑 ' : ''}${fareTypeName}</span>
                     </div>
+                    ${isEmergency ? `<div class="fare-details">${isClaimed
+                        ? 'Ambulance en route to Hospital'
+                        : `<span class="fare-timer" data-expiry="${fare.expiry}">⏱ ${this.formatTime(timeLeft)}</span> to claim`}</div>` : ''}
                 `;
                 
                 faresContainer.appendChild(fareElement);
@@ -678,6 +690,35 @@ class MapMonitor {
         console.log('Fares container children:', faresContainer.children.length);
     }
     
+    isEmergency(fare) {
+        if (!fare) return false;
+        return fare.modifiers === 2 || String(fare.modifiers).toUpperCase() === 'EMERGENCY';
+    }
+
+    // Marks unclaimed emergency pickups on the map and flags the ducks acting as ambulances
+    renderEmergencies() {
+        const layer = document.getElementById('emergency-layer');
+        if (layer) {
+            layer.innerHTML = '';
+            this.fares.filter(f => this.isEmergency(f) && !f.claimed && f.src).forEach(fare => {
+                const marker = document.createElement('div');
+                marker.className = 'emergency-marker';
+                marker.textContent = '🚑';
+                marker.title = `Emergency fare #${fare.id}`;
+                marker.style.left = `${(fare.src.x + this.X_SHIFT_CM) / this.MAP_WIDTH_CM * 100}%`;
+                marker.style.top = `${(1 - (fare.src.y + this.Y_SHIFT_CM) / this.MAP_HEIGHT_CM) * 100}%`;
+                layer.appendChild(marker);
+            });
+        }
+
+        for (const [teamId, duck] of Object.entries(this.duckElements)) {
+            const current = this.teamData[teamId]?.currentFare;
+            const active = current !== null && current !== undefined
+                && this.isEmergency(this.fares.find(f => f.id === current));
+            duck.classList.toggle('emergency', active);
+        }
+    }
+
     calculateDistance(src, dest) {
         const dx = dest.x - src.x;
         const dy = dest.y - src.y;
@@ -866,7 +907,7 @@ class MapMonitor {
             // Count fares excluding claimed+expired ones
             const now = Date.now() / 1000;
             const visibleFares = this.fares.filter(fare => {
-                if (fare.claimed && fare.expiry < now) {
+                if (fare.claimed && fare.expiry < now && !this.isEmergency(fare)) {
                     return false;
                 }
                 return true;
