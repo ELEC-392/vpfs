@@ -18,6 +18,9 @@ class Team:
         self.idles: int = 0
         self.standard_violations: int = 0
         self.severe_violations:   int = 0
+        self.rescues:  int = 0
+        self.teleops:  int = 0
+        self.teleop:  bool = False  # True between a declared teleop start and stop
 
     def update_position(self, pos: Point, heading: float = 0.0):
         self.pos = pos

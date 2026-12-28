@@ -290,6 +290,8 @@ def start_match():
             fareSequence = 0
             emergencyCount = 0
             spin_round_awarded.clear()
+            for team in teams.values():
+                team.teleop = False
             print(f"Match {matchNum} started with seed={matchSeed}")
             matchEndTime    = time.time() + matchDuration
             matchTimeRemain = matchDuration

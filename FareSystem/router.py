@@ -25,7 +25,8 @@ from jsonschema import validate
 from threading import Thread
 from auth import authenticate
 from params import (MODE, OperatingMode, VIOLATION_STANDARD, VIOLATION_SEVERE, COLLISION_FINE,
-                    IDLE_FINE, IDLE_REPUTATION, ALPHA_MIN, ALPHA_MAX, ALPHA_DEFAULT, MIN_FARES_TO_RANK)
+                    IDLE_FINE, IDLE_REPUTATION,
+                    TELEOP_FINE, TELEOP_REPUTATION, RESCUE_FINE, RESCUE_REPUTATION, ALPHA_MIN, ALPHA_MAX, ALPHA_DEFAULT, MIN_FARES_TO_RANK)
 from team import Team
 
 # fms.py already inserts Databases/ into sys.path, so recorder is importable here.
@@ -239,7 +240,7 @@ def _team_fare_state(team):
 
 def _violation_counts(team):
     return {"STANDARD": team.standard_violations, "SEVERE": team.severe_violations,
-            "COLLISION": team.collisions, "IDLE": team.idles}
+            "COLLISION": team.collisions, "IDLE": team.idles, "RESCUE": team.rescues}
 
 
 @app.route("/api/referee/teams")
@@ -340,7 +341,8 @@ def api_referee_team_state(team_id):
             }
             safety_first_on_track = (f.standard_violations == 0 and f.severe_violations == 0)
             holding_out_on_track  = (f.type.name == "SPECIAL")
-            look_ma_on_track      = (team.number not in f.dropped_teams)
+            look_ma_on_track      = (team.number not in f.dropped_teams
+                                     and team.number not in f.teleop_teams)
 
     return jsonify({
         "success":             True,
@@ -350,6 +352,8 @@ def api_referee_team_state(team_id):
         "fareType":            fare_type,
         "karma":               karma,
         "violations":          violations,
+        "teleop":              team.teleop,
+        "teleops":             team.teleops,
         "sirenOk":             team.currentFare is None or fms.fares[team.currentFare].sirenOk,
         "achievements":        achievements,
         "safetyFirstOnTrack": safety_first_on_track,
@@ -376,6 +380,7 @@ def api_referee_violation(team_id):
         "SEVERE":    (VIOLATION_SEVERE, 0, ("severe_violations",), "severe_violations"),
         "COLLISION": (VIOLATION_SEVERE, COLLISION_FINE, ("collisions",), "severe_violations"),
         "IDLE":      (IDLE_REPUTATION, IDLE_FINE, ("idles",), None),
+        "RESCUE":    (RESCUE_REPUTATION, RESCUE_FINE, ("rescues",), None),
     }
     if vtype not in kinds:
         return jsonify({"success": False, "message": f"type must be one of {tuple(kinds)}"}), 400
@@ -407,6 +412,11 @@ def api_referee_violation(team_id):
                 setattr(team, name, getattr(team, name) + delta)
             if fare_obj is not None and fare_counter:  # also track on the fare for Safety First
                 setattr(fare_obj, fare_counter, max(0, getattr(fare_obj, fare_counter) + delta))
+            # A manual rescue forfeits the held fare; undoing it does not restore the fare
+            if vtype == "RESCUE" and delta == 1 and fare_obj is not None and not fare_obj.completed:
+                fare_obj.isActive = False
+                fare_obj.dropped_teams.add(team_id)
+                team.currentFare = None
 
         violations_resp = _violation_counts(team)
 
@@ -555,7 +565,8 @@ def serve_teams():
                     "y": team.pos.y
                 },
                 "lastPosUpdate": team.lastPosUpdate,
-                "lastStatus": team.lastStatus
+                "lastStatus": team.lastStatus,
+                "teleop": team.teleop
             })
     return jsonify(data)
 
@@ -908,6 +919,45 @@ def drop_fare(idx: int):
             "success": success,
             "message": message
         })
+
+@app.route("/teleop/<any(start, stop):action>")
+def teleop(action: str):
+    """
+    Declares that a team is taking over (start) or handing back (stop) its vehicle.
+    - Query: auth carries the team code.
+    Each start during a running match costs cash and reputation; repeating it
+    while already teleoperating is free.
+    """
+    team_id = authenticate(request.args.get("auth", default=""))
+    if team_id == -1:
+        return jsonify({"success": False, "message": "Authentication failed"}), 401
+
+    charged, fare_uid = False, None
+    with fms.mutex:
+        team = fms.teams.get(team_id)
+        if team is None:
+            return jsonify({"success": False, "message": f"Team {team_id} not in this match"})
+        if action == "stop":
+            team.teleop = False
+            return jsonify({"success": True, "message": f"Team {team_id} is autonomous again"})
+        if not fms.matchRunning:
+            return jsonify({"success": False, "message": "Match is not running"})
+        if not team.teleop:
+            charged = True
+            team.teleop = True
+            team.teleops += 1
+            team.money -= TELEOP_FINE
+            team.karma = max(-100, min(100, team.karma - TELEOP_REPUTATION))
+            if team.currentFare is not None:
+                fare = fms.fares[team.currentFare]
+                fare.teleop_teams.add(team_id)
+                fare_uid = fare.unique_id
+        match_id = fms.matchNum
+
+    if charged and recorder:
+        recorder.record_violation(match_id, team_id, fare_uid, "TELEOP", "TEAM")
+
+    return jsonify({"success": True, "message": f"Team {team_id} is teleoperating"})
 
 @app.route("/fares/current/<int:team>")
 def current_fare(team: int):

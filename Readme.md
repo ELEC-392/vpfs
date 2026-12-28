@@ -89,6 +89,14 @@ Once the server is running, there are two pages of interest:
 
 On the admin page, choose your teams and click "Save Configuration". Then enter a match number and duration (in minutes), click "Configure", and click "Start". Use a long duration to test how your vehicle responds to fares, or a short one to test match start and finish.
 
+### Teleoperation
+If your algorithm fails, you may drive your vehicle remotely, but you must declare it:
+
+- `GET /teleop/start?auth=<team code>` before you take over. Each takeover costs $10 and 5% reputation, and the fare you are holding can no longer earn Look Ma! No Hands!
+- `GET /teleop/stop?auth=<team code>` once your vehicle is driving itself again.
+
+Driving remotely without declaring it, or running onto the map to move your vehicle, costs $30 and 25% reputation and forfeits your fare.
+
 ### Fare Information
 The dashboard provides you with quite a bit of information about the state of fares, since it's designed to help us make sure things are running smooth at competition.
 

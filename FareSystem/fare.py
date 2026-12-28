@@ -86,6 +86,7 @@ class Fare:
         self.standard_violations: int = 0
         self.severe_violations: int = 0
         self.achievements: set[str] = set()  # manual achievements granted by referees
+        self.teleop_teams: set[int] = set()  # teams that teleoperated while holding this fare
         # Teams that dropped this fare (any drop = manual intervention = disqualifies Look Ma!)
         self.dropped_teams: set[int] = set()
         # Guard so EXPIRED_CLAIMED is emitted at most once per fare.
@@ -203,7 +204,7 @@ class Fare:
             if self.type.name == "SPECIAL":
                 self.achievements.add("HOLDING_OUT")
             # Delivering team never dropped this fare = fully autonomous from claim to delivery
-            if self.team not in self.dropped_teams:
+            if self.team not in self.dropped_teams and self.team not in self.teleop_teams:
                 self.achievements.add("LOOK_MA_NO_HANDS")
             # These bonuses are for standard and special fares only
             if self.is_emergency:
@@ -282,6 +283,8 @@ class Fare:
             return
 
         team = teams[self.team]
+        if team.teleop:
+            self.teleop_teams.add(team.number)
 
         # Emit EXPIRED_CLAIMED once when the fare clock runs out while still held.
         if not self._expired_claimed_sent and time.time() > self.expiry:

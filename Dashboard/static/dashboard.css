@@ -650,3 +650,19 @@ header h1 {
     0%  { filter: drop-shadow(0 0 4px #dc2626) drop-shadow(0 0 8px #dc2626); }
     50% { filter: drop-shadow(0 0 4px #2563eb) drop-shadow(0 0 8px #2563eb); }
 }
+
+/* A team that has declared a teleop takeover */
+.duck.teleop::before {
+    content: '🎮 TELEOP';
+    position: absolute;
+    bottom: -16px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #f59e0b;
+    color: #111827;
+    font-size: 9px;
+    font-weight: 700;
+    padding: 2px 5px;
+    border-radius: 6px;
+    white-space: nowrap;
+}

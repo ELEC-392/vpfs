@@ -767,7 +767,7 @@ def _compute_auto_achievements(match_id: int, conn: sqlite3.Connection) -> None:
 
         # --- Safety First: no violations at all during this fare ---------------
         viol_count = conn.execute(
-            "SELECT COUNT(*) FROM violations WHERE fare_uid=? AND team_id=?",
+            "SELECT COUNT(*) FROM violations WHERE fare_uid=? AND team_id=? AND violation_type != 'TELEOP'",
             (fare_uid, team_id),
         ).fetchone()[0]
         already = conn.execute(

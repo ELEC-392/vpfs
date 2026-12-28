@@ -716,6 +716,7 @@ class MapMonitor {
             const active = current !== null && current !== undefined
                 && this.isEmergency(this.fares.find(f => f.id === current));
             duck.classList.toggle('emergency', active);
+            duck.classList.toggle('teleop', !!this.teamData[teamId]?.teleop);
         }
     }
 

@@ -25,6 +25,12 @@ COLLISION_FINE:     Final[float] = 20.0   # cash lost per collision
 IDLE_FINE:          Final[float] = 5.0    # cash lost per 60 s of idling
 IDLE_REPUTATION:    Final[float] = 2.0    # reputation lost per 60 s of idling
 
+# Teleoperation and manual rescues
+TELEOP_FINE:       Final[float] = 10.0   # cash per declared teleop takeover
+TELEOP_REPUTATION: Final[float] = 5.0    # reputation per declared teleop takeover
+RESCUE_FINE:       Final[float] = 30.0   # runner on the map, or undeclared teleop
+RESCUE_REPUTATION: Final[float] = 25.0   # the held fare is also forfeited
+
 # Emergency fares
 EMERGENCY_DROP_REPUTATION: Final[float] = 10.0   # lost when a passenger is dropped for an emergency
 EMERGENCY_FARES_PER_RUN: Final[int] = 6          # change this to release more or fewer

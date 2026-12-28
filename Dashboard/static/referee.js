@@ -236,6 +236,9 @@ function applyRightPanelData(data) {
     setCounter("SEVERE",    v.SEVERE   || 0);
     setCounter("COLLISION", v.COLLISION || 0);
     setCounter("IDLE",      v.IDLE      || 0);
+    setCounter("RESCUE",    v.RESCUE    || 0);
+    setCounter("TELEOP",    data.teleops || 0);
+    if (data.teleop) badge.textContent += " (TELEOP)";
 
     const siren = document.getElementById("btn-siren");
     const emergency = data.fareType === "EMERGENCY";
@@ -324,6 +327,7 @@ async function onCounterClick(e) {
                 setCounter("SEVERE",   v.SEVERE   || 0);
                 setCounter("COLLISION", v.COLLISION || 0);
                 setCounter("IDLE",      v.IDLE      || 0);
+                setCounter("RESCUE",    v.RESCUE    || 0);
             } else {
                 const a = data.achievements || {};
                 setCounter("ZERO_DUCKS_GIVEN",  a.ZERO_DUCKS_GIVEN  || 0);

@@ -110,6 +110,20 @@
                         </div>
                     </div>
                     <div class="counter-row">
+                        <span class="counter-label severe">Manual rescue: runner or undeclared teleop ($30, ends fare)</span>
+                        <div class="counter-controls">
+                            <button class="btn-minus" data-action="violation" data-type="RESCUE" data-delta="-1">−</button>
+                            <span class="counter-value" id="count-RESCUE">0</span>
+                            <button class="btn-plus"  data-action="violation" data-type="RESCUE" data-delta="1">+</button>
+                        </div>
+                    </div>
+                    <div class="counter-row">
+                        <span class="counter-label">Declared teleop takeovers</span>
+                        <div class="counter-controls">
+                            <span class="counter-value" id="count-TELEOP">0</span>
+                        </div>
+                    </div>
+                    <div class="counter-row">
                         <span class="counter-label">Emergency siren</span>
                         <div class="counter-controls">
                             <button type="button" id="btn-siren" class="btn-plus" style="width:auto;padding:0 12px" disabled>No emergency</button>
